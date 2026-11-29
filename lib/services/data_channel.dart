@@ -38,7 +38,7 @@ bool isUserPackageArchiveKv(String key) =>
     key.startsWith(AppDatabase.kUserPkgKvPrefix);
 
 /// 导出头里的 App 版本：发版时与 pubspec / 包内清单同 bump。
-const String kChannelAppVersion = '1.10.1';
+const String kChannelAppVersion = '1.10.2';
 
 const List<String> _chunkKeys = [
   'chunk_key',
@@ -147,7 +147,9 @@ class ChannelImportPlan {
       newKv == 0 &&
       rebuiltUserRows == 0;
 
-  int get adoptedLegacy => LegacyGate.isLegacy(legacyFlag) ? 1 : 0;
+  /// 件里声明了老用户身份（`legacy.flag = v1:legacy=1`）。
+  /// 1.10.1（P0-1）起**只用于提示，不改本机身份**：文件不能替机器作证。
+  bool get fileDeclaresLegacy => LegacyGate.isLegacy(legacyFlag);
 
   ChannelImportPlan withRebuiltUserRows(int n) => ChannelImportPlan(
         newChunks: newChunks,
@@ -404,18 +406,19 @@ Future<ChannelImportPlan> previewChannelImport({
   );
 }
 
-/// 合并执行：**先写身份标记（库外），再动库**——顺序反了老用户就回不来（D1）。
+/// 合并执行：**只动数据，不动身份**。
+///
+/// 1.10.1（P0-1）：这里原来会在开库前写回件里的 `legacy=1`，于是任何一份老用户
+/// 备份都能让一台新机器终身全量。身份现在只由本机首启判据决定；件里的标记
+/// 只用来提示「这份备份来自老用户设备」，不参与授权。老用户清数据/换机走人工发码。
 Future<ChannelImportPlan> applyChannelImport({
   required AppDatabase db,
-  required LegacyGate gate,
   required String text,
   ChunkProgressStore? store,
   required bool allowUserPackages,
 }) async {
   final plan = await previewChannelImport(
       db: db, text: text, allowUserPackages: allowUserPackages);
-  // D1：这一行必须在任何 DB 写入之前。
-  await gate.adoptFromImport(plan.legacyFlag);
 
   final currentKv = await db.getAllKv();
   for (final e in (plan.payload['kv'] as Map).entries) {

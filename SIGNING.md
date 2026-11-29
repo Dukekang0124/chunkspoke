@@ -1,7 +1,15 @@
-# 发布签名迁移方案（暂不执行）
+# 发布签名迁移方案
 
-- 状态：**方案已就绪，未切换**。当前线上包继续用 Android Debug 证书发布。
-- 决策依据：换成正式 keystore 后，已安装用户会因签名不匹配**无法覆盖升级**，
+- 状态（2026-11-03，V18-1；2026-11-29 合入 release/1.10.2）：**已执行「固钥保包名」**。包名 `com.chunkspoke.app`、
+  应用名 ChunkSpoke 不变；用现有 debug keystore 固化为 release 签名，
+  证书 SHA-256 仍为 `3244b4f8…7465`，与线上包一致，存量 OTA 不断。
+  - 实装：`android/app/build.gradle.kts` 读 `android/key.properties`，存在则用
+    `release` 签名，缺失回落 `debug`；密钥实体只放 `secret/android/`
+    （`.gitignore` 已忽略 `/secret/`），`key.properties` 亦不入库。
+  - 仍未解决：证书主体是 `CN=Android Debug`，**不能上架商店**；要上架仍需另起
+    正式证书并接受一次断代（卸载重装、本地进度丢失）。这是本方案明确接受的取舍。
+- 以下为当初「换成全新正式 keystore」方案的决策依据，保留作历史参考：
+  换成全新 keystore 后，已安装用户会因签名不匹配**无法覆盖升级**，
   必须卸载重装，而掌握度、复习排程、自由造句次数全部存在本机 Hive 里，
   卸载即归零。在用户量起来之前，这个代价不划算。
 

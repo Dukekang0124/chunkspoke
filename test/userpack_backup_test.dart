@@ -57,7 +57,7 @@ Future<_Rig> _rig({bool legacy = false}) async {
   final content = ContentPack(version: 'test', levels: [_level('M', 8)]);
   p.setChunkTiers(content);
   final gate = LegacyGate(supportDir: dir, dbExists: () async => true);
-  if (legacy) await gate.adoptFromImport(kLegacyFlagYes);
+  if (legacy) await gate.flagFile.writeAsString(kLegacyFlagYes);
   return _Rig(p, content, gate, dir);
 }
 
@@ -179,7 +179,7 @@ void main() {
       expect(plan.newKv, 1, reason: '只有 baseRate 算新增，授权键不许混进这个数');
 
       final applied =
-          await applyChannelImport(db: dst.p.database, gate: dst.gate, text: text, allowUserPackages: true);
+          await applyChannelImport(db: dst.p.database, text: text, allowUserPackages: true);
       expect(applied.ignoredLicenseKv, 3);
       final kv = await dst.p.database.getAllKv();
       expect(kv.keys.where(isLicenseKv), isEmpty,
@@ -187,18 +187,20 @@ void main() {
       expect(kv['baseRate'], '1.25');
     });
 
-    test('D1 不受影响：老用户标记照旧带回，授权键剔除不许连坐身份', () async {
+    test('P0-1：老用户备份可导出、可辨认，但不许把身份写给新机', () async {
       final src = await _rig(legacy: true);
       await src.p.database.setKv('baseRate', '1.0');
       final export = await buildChannelExport(db: src.p.database, gate: src.gate);
-      expect(export.legacyFlag, kLegacyFlagYes);
+      expect(export.legacyFlag, kLegacyFlagYes, reason: '导出侧照旧带上标记，D1 的取证不丢');
 
       final dst = await _rig();
       expect(await dst.gate.readRaw(), isNull);
       final applied = await applyChannelImport(
-          db: dst.p.database, gate: dst.gate, text: export.json, allowUserPackages: true);
-      expect(applied.adoptedLegacy, 1);
-      expect(await dst.gate.readRaw(), kLegacyFlagYes);
+          db: dst.p.database, text: export.json, allowUserPackages: true);
+      expect(applied.fileDeclaresLegacy, isTrue);
+      expect(await dst.gate.readRaw(), isNull,
+          reason: '文件只能声明，不能替这台机器作证；全量走人工发码');
+      expect(await dst.p.database.getKv('baseRate'), '1.0', reason: '数据照常合并');
     });
 
     test('排除判据单源：通道里不许自己写第二份 startsWith', () {
@@ -230,7 +232,6 @@ void main() {
       final dst = await _rig();
       final applied = await applyChannelImport(
           db: dst.p.database,
-          gate: dst.gate,
           text: export.json,
           store: dst.p.chunkStore, allowUserPackages: true);
       expect(applied.rebuiltUserRows, 2, reason: '不补行就是「档案有、台账无」的红');
@@ -343,7 +344,6 @@ void main() {
       expect(plan.ignoredUserChunks, 1);
       final applied = await applyChannelImport(
           db: dst.p.database,
-          gate: dst.gate,
           text: text,
           store: dst.p.chunkStore, allowUserPackages: true);
       expect(applied.ignoredUserChunks, 1);

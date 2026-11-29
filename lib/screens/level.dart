@@ -131,8 +131,8 @@ class _LevelScreenState extends State<LevelScreen> {
       final nextIdx = nextLevel == null
           ? -1
           : content.levels.indexWhere((l) => l.id == nextLevel.id);
-      final nextAllowed =
-          nextIdx < 0 || licNow == null || licNow.allowsLevel(nextIdx);
+      // 默认关：没有授权态或下标算不出来，都不给「下一场景」入口。
+      final nextAllowed = nextSceneAllowed(nextIdx, licNow);
       _nextUnlocked = (next?.unlocked ?? false) && nextAllowed;
       _nextMissing = next?.missing ?? 0;
       setState(() => _done = true);

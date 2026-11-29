@@ -67,7 +67,9 @@ class _DataBackupScreenState extends State<DataBackupScreen> {
               const SizedBox(height: 10),
               Text('换机或重装时，用这份 JSON 在「导入备份」里合并回来。\n'
                   '不含录音、不含任何 Key，也不含解锁码与授权状态'
-                  '（换机后重输一次自己的码即可，老用户标记照旧带回）。\n'
+                  '（换机后重输一次自己的码即可）。\n'
+                  '老用户身份不随备份文件走：清过数据或换了手机，需要全量请找发码人领一枚解锁码，'
+                  '免得一份备份被转借给别人的手机。\n'
                   '你自己存进「我的英语本」的句子会连内容一起带走；'
                   '但当时的学习记录不随备份走，合并回来算作还没开始学。'
                   '要不要备份由你决定。',
@@ -117,7 +119,6 @@ class _DataBackupScreenState extends State<DataBackupScreen> {
       // ASR-233 付费门：备份本身永久免费；未授权机器不接受件里的词表档案
       // （否则合并一份别人的备份 = 白拿自定义包）。本机已有的包不受影响。
       final allowUserPackages = license.allows(LicenseFeature.customImport);
-      final gate = await openLegacyGate();
       final plan = await previewChannelImport(
           db: p.database, text: text, allowUserPackages: allowUserPackages);
       if (!mounted) return;
@@ -136,7 +137,8 @@ class _DataBackupScreenState extends State<DataBackupScreen> {
             '保留本机进度 ${plan.keptChunks} 个\n'
             '追加学习记录 ${plan.newSessions} 条（重复 ${plan.dupSessions} 条跳过）\n'
             '补充设置 ${plan.newKv} 项（已有的不覆盖）\n'
-            '${plan.adoptedLegacy == 1 ? '\n这份备份带老用户标记，会一并恢复。' : ''}\n'
+            '${plan.fileDeclaresLegacy ? '\n这份备份来自老用户设备。为防止转借，老用户身份不会在本机生效：'
+                '学习记录照常合并，需要全量请联系发码人领一枚解锁码。' : ''}\n'
             '${plan.ignoredLicenseKv > 0 ? '\n件里有 ${plan.ignoredLicenseKv} 项授权信息，已忽略：'
                 '解锁码不随备份走，换机请重输一次自己的码。' : ''}\n'
             '${plan.ignoredUserChunks > 0 ? '\n件里有 ${plan.ignoredUserChunks} 条英语本里的句子记录，已略过：'
@@ -165,7 +167,6 @@ class _DataBackupScreenState extends State<DataBackupScreen> {
       if (ok != true) return;
       final applied = await applyChannelImport(
           db: p.database,
-          gate: gate,
           text: text,
           store: p.chunkStore,
           allowUserPackages: allowUserPackages);

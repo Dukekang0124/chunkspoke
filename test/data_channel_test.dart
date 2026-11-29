@@ -222,7 +222,7 @@ void main() {
       expect(plan.dupSessions, 1);
       expect(plan.newKv, 1); // baseRate 已存在 → 不算新增
 
-      await applyChannelImport(db: db, gate: gate, text: text, allowUserPackages: true);
+      await applyChannelImport(db: db, text: text, allowUserPackages: true);
 
       final c1 = await db.getChunk('c1');
       expect(c1!.assetState, ChunkAssetState.consolidated); // 本机更新未被压回
@@ -249,7 +249,7 @@ void main() {
           {'chunk_key': 'c9', 'ts': 1, 'outcome': 'x', 'score': 0, 'review': 0}
         ],
       );
-      final plan = await applyChannelImport(db: db, gate: gate, text: text, allowUserPackages: true);
+      final plan = await applyChannelImport(db: db, text: text, allowUserPackages: true);
       expect(plan.updatedChunks, 1);
       final row = await db.getChunk('c9');
       expect(row!.assetState, ChunkAssetState.mastered);
@@ -266,7 +266,7 @@ void main() {
           {'chunk_key': 'c3', 'ts': 3000, 'outcome': 'speakSuccess', 'score': 80, 'review': 0},
         ],
       );
-      await applyChannelImport(db: db, gate: gate, text: text, allowUserPackages: true);
+      await applyChannelImport(db: db, text: text, allowUserPackages: true);
       final again = await previewChannelImport(db: db, text: text, allowUserPackages: true);
       expect(again.newChunks, 0);
       expect(again.updatedChunks, 0);
@@ -276,9 +276,8 @@ void main() {
     });
   });
 
-  group('D1 导入先于判据', () {
-    test('导入把身份写回，且这一步不依赖 DB 探测', () async {
-      // 首启：没库 → 0
+  group('P0-1 身份不随备份文件转移', () {
+    test('新机导入老用户备份：数据进来，身份不进来', () async {
       final fresh = LegacyGate(
         supportDir: support,
         dbExists: () async {
@@ -289,9 +288,8 @@ void main() {
       expect(await fresh.bootstrap(), kLegacyFlagNo);
       expect(probes, 1);
 
-      // 用户装回备份（带 legacy=1）：必须在任何开库动作之前改写标记。
       final text = jsonEncode(buildChannelMap(
-        kv: const {},
+        kv: const {'baseRate': '1.25'},
         chunks: const [
           {
             'chunk_key': 'c1',
@@ -306,17 +304,21 @@ void main() {
         legacyFlag: kLegacyFlagYes,
         now: DateTime.fromMillisecondsSinceEpoch(1700000000000),
       ));
-      await applyChannelImport(db: db, gate: fresh, text: text, allowUserPackages: true);
-      expect(await fresh.readRaw(), kLegacyFlagYes);
-      expect(probes, 1, reason: '导入路径不得再探一次库（顺序反了身份就回不来）');
 
-      // 再启动：读到已有值，**永不重写**、也不再探库。
-      probes = 0;
-      expect(await fresh.bootstrap(), kLegacyFlagYes);
-      expect(probes, 0);
+      final plan =
+          await previewChannelImport(db: db, text: text, allowUserPackages: true);
+      expect(plan.fileDeclaresLegacy, isTrue, reason: '件本身确实声明了老用户');
+      await applyChannelImport(db: db, text: text, allowUserPackages: true);
+
+      expect(await fresh.readRaw(), kLegacyFlagNo,
+          reason: '一份别人的备份就白拿全量 —— 这正是 P0-1');
+      expect(LegacyGate.isLegacy(await fresh.readRaw()), isFalse);
+      expect(probes, 1, reason: '导入路径既不探库、也不写身份');
+      expect(await db.getKv('baseRate'), '1.25');
+      expect(await db.getChunk('c1'), isNotNull);
     });
 
-    test('已是老用户时导入不会把它改回 0', () async {
+    test('已是老用户时导入不会把身份改回 0', () async {
       final g = LegacyGate(
         supportDir: support,
         dbExists: () async {
@@ -325,40 +327,21 @@ void main() {
         },
       );
       expect(await g.bootstrap(), kLegacyFlagYes);
-      expect(await g.adoptFromImport(kLegacyFlagNo), isFalse);
+      final text = jsonEncode(buildChannelMap(
+        kv: const {'ttsVoice': 'warm'},
+        chunks: const [],
+        sessions: const [],
+        legacyFlag: kLegacyFlagNo,
+        now: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+      ));
+      await applyChannelImport(db: db, text: text, allowUserPackages: true);
       expect(await g.readRaw(), kLegacyFlagYes);
       probes = 0;
       await g.bootstrap(); // 幂等：有值就不再探库
       expect(probes, 0);
     });
 
-    // COLLAPSE-161 三-2：判据已经把 legacy 写成 0 的新用户，导入带 legacy=1 的
-    // 备份后，身份**必须能改回来**；而已经 1 的绝不重复写。
-    test('adoptRestoresLegacyAfterZeroFlag', () async {
-      final g = LegacyGate(
-        supportDir: support,
-        dbExists: () async {
-          probes++;
-          return false;
-        },
-      );
-      expect(await g.bootstrap(), kLegacyFlagNo);
-      expect(await g.readRaw(), kLegacyFlagNo);
-
-      // 0 → 1：D1 的恢复通道
-      expect(await g.adoptFromImport(kLegacyFlagYes), isTrue);
-      expect(await g.readRaw(), kLegacyFlagYes);
-
-      // 已是 1：不重复写、返回 false
-      expect(await g.adoptFromImport(kLegacyFlagYes), isFalse);
-      expect(await g.readRaw(), kLegacyFlagYes);
-      // 全程只有首启那一次探库
-      expect(probes, 1);
-    });
-
-    // 同一漏洞的端到端形态：老用户只改过设置、没学过，备份里没有 chunks/sessions，
-    // 但带着 legacy=1。这条路径必须能走通——否则清过数据的爷爷永远回不来。
-    test('只有设置 + legacy=1 的备份也能把身份接回来', () async {
+    test('只有设置 + legacy=1 的备份：设置回来，身份不回来（走人工发码）', () async {
       final fresh = LegacyGate(
         supportDir: support,
         dbExists: () async {
@@ -376,11 +359,12 @@ void main() {
         now: DateTime.fromMillisecondsSinceEpoch(1700000000000),
       ));
 
-      final plan = await applyChannelImport(db: db, gate: fresh, text: text, allowUserPackages: true);
+      final plan =
+          await applyChannelImport(db: db, text: text, allowUserPackages: true);
       expect(plan.newKv, 2);
       expect(plan.newChunks, 0);
-      expect(await fresh.readRaw(), kLegacyFlagYes);
-      expect(probes, 1, reason: '只有设置也不能再去探库');
+      expect(await fresh.readRaw(), kLegacyFlagNo);
+      expect(probes, 1, reason: '导入不得再探库');
       expect(await db.getKv('baseRate'), '1.25');
     });
   });
@@ -413,7 +397,7 @@ void main() {
       // 抹掉本机行再导入：证明这个字段真的落库、也真的回得来（不是只在内存里好看）。
       await db.deleteChunksByKeys(['c1']);
       expect(await db.getChunk('c1'), isNull);
-      final plan = await applyChannelImport(db: db, gate: gate, text: exported.json, allowUserPackages: true);
+      final plan = await applyChannelImport(db: db, text: exported.json, allowUserPackages: true);
       expect(plan.newChunks, 1);
       expect((await db.getChunk('c1'))!.l4SelfEval, isTrue,
           reason: '导入合并丢了自评标记：清过数据再导回来的用户会被判成没自评');

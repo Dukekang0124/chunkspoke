@@ -53,8 +53,11 @@ void main() {
     await openWall(tester);
     expect(find.text('¥$kEarlyBirdPrice'), findsOneWidget,
         reason: '早鸟价必须写在墙上，不能只写「输入解锁码」');
-    expect(find.text('原价 ¥$kStandardPrice'), findsOneWidget);
-    expect(find.text('前 $kEarlyBirdSeats 名 · 永久买断'), findsOneWidget);
+    expect(find.text('限时价 · 永久买断'), findsOneWidget);
+    expect(find.textContaining('原价'), findsNothing,
+        reason: 'P1-1：无成交依据的划线价不得出现');
+    expect(find.textContaining('前 200 名'), findsNothing,
+        reason: 'P1-1：名额承诺无法兑现，不得出现');
     expect(find.textContaining(wechatSheetEntry), findsOneWidget);
     expect(find.text('我已有码，输入激活'), findsOneWidget);
     expect(find.text('先继续学免费内容'), findsOneWidget,

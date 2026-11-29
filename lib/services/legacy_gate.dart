@@ -11,8 +11,14 @@ import 'package:sqflite/sqflite.dart' show getDatabasesPath;
 /// 为什么不能放 kv：`kv` 表在 `chunkspoke.db` 里，为了写标记而去开库，判据自己
 /// 就把 DB 文件造出来了 → 全员判成老用户，1.6.0 的内容墙当场失效（方案 §8-4 反例）。
 ///
-/// 不可逆点：清数据会连 `legacy.flag` 一起抹掉，所以 1.5.10 的导出件必须带
-/// [kLegacyFlagYes]，1.6.0 的导入流程在**开库之前**用它把身份写回去（D1）。
+/// 不可逆点：清数据会连 `legacy.flag` 一起抹掉。1.5.10 的导出件仍带
+/// [kLegacyFlagYes]，但 **1.10.1 起导入不再采纳它**（P0-1）。
+///
+/// 为什么收回 D1 的写回：身份原来只认「文件里的字符串」，于是任何一份老用户
+/// 备份都能让一台新机器终身全量——备份功能永久免费，群里要一份就成立。
+/// 现在身份只认本机首启判据；清过数据/换机的老用户走人工发码（免费 PRO 码），
+/// 不再让文件替本机作证。要恢复「同机恢复」，必须先有能跨清数据存活的机器指纹，
+/// 当前没有，所以宁可少恢复，也不留可转借的身份。
 const String kLegacyFlagName = 'legacy.flag';
 const String kLegacyFlagYes = 'v1:legacy=1';
 const String kLegacyFlagNo = 'v1:legacy=0';
@@ -55,15 +61,10 @@ class LegacyGate {
     return v;
   }
 
-  /// 导入通道（D1）：当前还不是 `legacy=1` 时才允许改写；写点在任何开库动作之前。
-  /// 返回是否真的改写了。
-  Future<bool> adoptFromImport(String raw) async {
-    if (!isLegacy(raw)) return false;
-    final cur = await readRaw();
-    if (cur == kLegacyFlagYes) return false;
-    await _write(kLegacyFlagYes);
-    return true;
-  }
+  // 1.10.1（P0-1）：这里原有一个 `adoptFromImport`，会把备份件里的 `legacy=1`
+  // 写回本机。那只证明了「文件来自老用户」，不证明「这台机器就是老用户的」——
+  // 等于把 ¥68 的墙交给一份 JSON。方法已删除；导入通道只读件、不写身份。
+  // 需要恢复全量的老用户走人工发码（免费 PRO 码），由人确认，不由文件确认。
 
   Future<void> _write(String v) async {
     try {

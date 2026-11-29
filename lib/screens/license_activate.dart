@@ -179,12 +179,14 @@ class _LicenseActivateScreenState extends State<LicenseActivateScreen> {
   }
 }
 
-/// 1.8.1（任务书 §〇）· 商业化转化链路的**文案单源**：价格、名额、微信号只在这里写一次，
+/// 1.8.1（任务书 §〇）· 商业化转化链路的**文案单源**：价格、微信号只在这里写一次，
 /// 墙点 sheet / 购买 sheet / 设置页 / 结算横幅全部引用它，改价不用翻四个文件。
 const String kWechatId = 'kz910124';
 const int kEarlyBirdPrice = 68;
-const int kStandardPrice = 128;
-const int kEarlyBirdSeats = 200;
+
+/// P0-2/P1-1（1.10.2）：不再承诺名额，也不再用无成交依据的划线价。
+/// 原先的名额承诺没有任何计数支撑，卖过那个数字就成了不可兑现的承诺；
+/// 「原价 ¥128」若从未按此成交，属虚构原价。紧迫感改用「限时」。
 
 /// 墙点 sheet：G 关灰锁 / 口语日记入口共用。
 /// 展示价格 + 加微信购买 + 输码入口，三按钮层级清晰（任务书 §二）。
@@ -238,7 +240,7 @@ Future<void> showLicenseWallSheet(
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: kPrimary.withValues(alpha: 0.3)),
                 ),
-                // 两行：360 宽手机上「¥68 + 名额 + 原价」单行放不下，会横向溢出。
+                // 两行：360 宽手机上价格与说明单行放不下，会横向溢出。
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -253,15 +255,12 @@ Future<void> showLicenseWallSheet(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700)),
                         const Spacer(),
-                        Text('原价 ¥$kStandardPrice',
-                            style: TextStyle(
-                                color: kTextFaint,
-                                fontSize: 11,
-                                decoration: TextDecoration.lineThrough)),
+                        Text('限时',
+                            style: TextStyle(color: kTextMuted, fontSize: 12)),
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text('前 $kEarlyBirdSeats 名 · 永久买断',
+                    Text('限时价 · 永久买断',
                         style: TextStyle(color: kTextMuted, fontSize: 12)),
                   ],
                 ),
@@ -380,7 +379,7 @@ class _WechatPurchaseSheetState extends State<_WechatPurchaseSheet> {
               _stepRow(1, '微信加我', '搜微信号 $kWechatId，或截图去微信扫一扫'),
               const SizedBox(height: 10),
               _stepRow(
-                  2, '转账 ¥$kEarlyBirdPrice', '备注「解锁码」，早鸟价前 $kEarlyBirdSeats 名'),
+                  2, '转账 ¥$kEarlyBirdPrice', '备注「解锁码」，早鸟价限时'),
               const SizedBox(height: 10),
               _stepRow(3, '拿码激活', '我发你 20 位码，粘贴到 App 就好'),
               const SizedBox(height: 18),
