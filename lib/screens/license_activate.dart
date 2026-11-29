@@ -438,7 +438,28 @@ class _WechatPurchaseSheetState extends State<_WechatPurchaseSheet> {
                 '白天一般 2 小时内回复 · 一个码绑一台设备 · 7 天不满意可退',
                 style: TextStyle(color: kTextFaint, fontSize: 11),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              // 已有码出口（1.10.3）：付完款拿到码的用户从这里进激活页——
+              // 修复「设置→专业版 / G 关墙点只讲购买、拿码后无路输入」的死路。
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    side: BorderSide(color: kBorder),
+                  ),
+                  child: Text('已有解锁码？输入激活',
+                      style: TextStyle(color: kTextSecondary, fontSize: 14)),
+                  onPressed: () {
+                    // 先捕获 Navigator：sheet 自身的 context 在 pop 后即失效。
+                    final nav = Navigator.of(context);
+                    nav.pop();
+                    nav.push(MaterialPageRoute(
+                        builder: (_) => const LicenseActivateScreen()));
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(

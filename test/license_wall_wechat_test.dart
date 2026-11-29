@@ -138,6 +138,43 @@ void main() {
     await tester.runAsync(() async => (await db.db).close());
   });
 
+  testWidgets('购买说明 sheet：已有码用户有输入出口（1.10.2 死路修复）', (tester) async {
+    await phone(tester);
+    late AppDatabase db;
+    late LicenseState lic;
+    await tester.runAsync(() async {
+      db = AppDatabase(path: inMemoryDatabasePath);
+      await db.db;
+      lic = LicenseState(db: db, legacyEligible: false, secrets: ['0' * 64]);
+      await lic.load();
+    });
+    await tester.pumpWidget(ChangeNotifierProvider<LicenseState?>.value(
+      value: lic,
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: ElevatedButton(
+                onPressed: () => showWechatPurchaseSheet(ctx),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('如何获取解锁码'), findsOneWidget);
+    expect(find.text('已有解锁码？输入激活'), findsOneWidget,
+        reason: '设置→专业版与 G 关墙点都走这张 sheet：拿码用户必须能直接进激活页');
+    await tester.tap(find.text('已有解锁码？输入激活'));
+    await tester.pumpAndSettle();
+    expect(find.text('输入解锁码'), findsWidgets, reason: '点按钮后应落在激活页（AppBar = 输入解锁码）');
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.runAsync(() async => (await db.db).close());
+  });
+
   // ——— 结算页横幅（任务书 §五 / 验收 7·8·9）———
   final fLevel = Level(
     id: 'F',

@@ -1,15 +1,15 @@
 {
-  "versionName": "1.10.2",
-  "versionCode": 4102,
-  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.2/chunkspoke-latest.apk",
+  "versionName": "1.10.3",
+  "versionCode": 4103,
+  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.3/chunkspoke-latest.apk",
   "urls": [
-    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.2/chunkspoke-latest.apk",
-    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.2/chunkspoke-latest.apk"
+    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.3/chunkspoke-latest.apk",
+    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.3/chunkspoke-latest.apk"
   ],
   "pageUrl": "https://dukekang0124.github.io/chunkspoke/",
   "sha256": "16221495fac8d2d63fd6f59c822fb5b16961ca8958a983e603c0fa665e32e354",
   "size": 60605443,
-  "notes": "v1.10.2：修复授权漏洞——导入别人的备份文件，学习记录照常合并，但不再把「老用户」身份带到本机；清掉没有兑现的「前 200 名」与「原价 ¥128」，购买页改为「限时价 · 永久买断」；结算页的「下一场景」在授权不足时默认关闭。只发解锁码的 PRO 档，体验码档位已移除（此前未实装）。官方学习内容、判卷阈值与识别引擎零改动。",
+  "notes": "v1.10.3：修复「拿到解锁码却找不到输入的地方」——设置→专业版和 G 关的购买说明里新增「已有解锁码？输入激活」，点它直接进激活页；三处入口全部打通。官方学习内容、判卷阈值与识别引擎零改动。",
   "parts": [
     {
       "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.2/parts/apk.part0",
