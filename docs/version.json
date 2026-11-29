@@ -7,29 +7,29 @@
     "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.2/chunkspoke-latest.apk"
   ],
   "pageUrl": "https://dukekang0124.github.io/chunkspoke/",
-  "sha256": "207e61b9a1bae1e5ea4c6027ad21147256904ebbde81e4fc6c995531f33930f4",
-  "size": 60605467,
+  "sha256": "16221495fac8d2d63fd6f59c822fb5b16961ca8958a983e603c0fa665e32e354",
+  "size": 60605443,
   "notes": "v1.10.2：修复授权漏洞——导入别人的备份文件，学习记录照常合并，但不再把「老用户」身份带到本机；清掉没有兑现的「前 200 名」与「原价 ¥128」，购买页改为「限时价 · 永久买断」；结算页的「下一场景」在授权不足时默认关闭。只发解锁码的 PRO 档，体验码档位已移除（此前未实装）。官方学习内容、判卷阈值与识别引擎零改动。",
   "parts": [
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.1/parts/apk.part0",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.2/parts/apk.part0",
       "size": 15728640,
-      "sha256": "03e5ea7acaf6f83606b52365d9404adb45c2b866cdc21dfbcebb67488444b905"
+      "sha256": "2c05607f858000a59fa0f694475cfa0f325197b369f3d912bd3c8474f75ea27b"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.1/parts/apk.part1",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.2/parts/apk.part1",
       "size": 15728640,
       "sha256": "cc39668313c89c9c08658c965f389ed765a9669a6d6167d69939a371d65cbc1f"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.1/parts/apk.part2",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.2/parts/apk.part2",
       "size": 15728640,
       "sha256": "176e99ce796325087ee04341e597641ad63cade53c4f39656f6749848946d241"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.1/parts/apk.part3",
-      "size": 13419547,
-      "sha256": "dc128e1574b2d8e8761fccf2c35a8db76d865f79e4dc3035e05e172107ac7f48"
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.2/parts/apk.part3",
+      "size": 13419523,
+      "sha256": "2161f16103c72d04068aeb4dfb9546e5925e509c4e9aaa77c69472a2af79604b"
     }
   ],
   "model": {
