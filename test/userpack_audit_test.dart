@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
 import 'package:chunkspoke_flutter/services/data_channel.dart';
-import 'package:chunkspoke_flutter/services/database.dart';
 import 'package:chunkspoke_flutter/services/legacy_gate.dart';
+import 'package:chunkspoke_flutter/services/database.dart';
 import 'package:chunkspoke_flutter/services/state_machine.dart';
 import 'package:chunkspoke_flutter/services/user_package.dart';
 import 'package:chunkspoke_flutter/services/user_package_store.dart';
@@ -69,10 +69,8 @@ Future<ChannelImportPlan> _restore(
   if (!apply) {
     return previewChannelImport(db: db, text: text, allowUserPackages: allowed);
   }
-  final dir = await Directory.systemTemp.createTemp('asr233_audit_gate');
-  final gate = LegacyGate(supportDir: dir, dbExists: () async => true);
   return applyChannelImport(
-      db: db, gate: gate, text: text, allowUserPackages: allowed);
+      db: db, text: text, allowUserPackages: allowed);
 }
 
 void main() {

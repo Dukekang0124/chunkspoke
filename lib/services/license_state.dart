@@ -3,7 +3,7 @@
 // UI 只读这里，不各自缓存；gate 只做 AND 收窄，不改任何既有推进语义。
 //
 // 存储（全部进 `kv` 表，不新增表、不改迁移版本）：
-//   license.edition      归一后的档位 PRO / TRIAL / BETA（**不许存 PR0**）
+//   license.edition      归一后的档位（1.10.2 起只有 PRO；**不许存 PR0**）
 //   license.nonce        5 字符 canonical
 //   license.tag          10 字符 canonical
 //   license.verifyState  ok / unverified / rejected
@@ -79,7 +79,7 @@ enum LicenseFeature {
   oralDiary,
 
   /// ASR-233：自定义词块「确认导入」才受门；解析与预览永久免费（§一/§三）。
-  /// 与 oralDiary 同款：自动继承老用户 grandfather 与 TRIAL/BETA 不放行的既有语义。
+  /// 与 oralDiary 同款：自动继承老用户 grandfather；非 PRO 档位不放行（1.10.2 起只发 PRO）。
   customImport,
 }
 
@@ -160,14 +160,16 @@ class LicenseState extends ChangeNotifier {
   bool get hasLicense => _edition != null;
 
   /// 是否真的享有 PRO 权益：档位是 PRO 且没被吊销。
-  /// TRIAL / BETA 在 1.6.0 **只解析不放行**（施工详单 §8-2）。
+  /// 只有 PRO 放行；1.10.2 起 TRIAL/BETA 已从脚本与解析层一起移除（P0-2）。
   bool get isPro => _edition == kEditionPro && _verifyState != kVerifyRejected;
 
   /// 全量权益 = PRO 或老用户。老用户终身全量，不受任何墙影响。
   bool get hasFullAccess => isPro || legacyEligible;
 
   /// G-1/G-2/G-3 的唯一判据：生存 S0 + A–F 恒真；G 起要全量权益（ASR-208 §一.4）。
-  bool allowsLevel(int index) => index < kFreeLevelCount || hasFullAccess;
+  /// 负下标一律不放行：调用方算错下标时宁可关，不可误开。
+  bool allowsLevel(int index) =>
+      (index >= 0 && index < kFreeLevelCount) || hasFullAccess;
 
   /// G-5/G-6/G-7 的统一出口。
   bool allows(LicenseFeature feature) {
@@ -290,3 +292,11 @@ class LicenseState extends ChangeNotifier {
     notifyListeners();
   }
 }
+
+
+/// 结算页「下一场景」按钮是否可点：**默认关**（P0-1 附带项）。
+///
+/// 原先 `licNow == null` 时放行，属 fail-open；生产装配恒有 Provider，
+/// 但越界/缺 Provider 时默认开与安全直觉相反。现在没有授权态就算不可点。
+bool nextSceneAllowed(int nextIdx, LicenseState? lic) =>
+    nextIdx >= 0 && (lic?.allowsLevel(nextIdx) ?? false);

@@ -1,15 +1,15 @@
 {
-  "versionName": "1.10.1",
-  "versionCode": 4101,
-  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.1/chunkspoke-latest.apk",
+  "versionName": "1.10.2",
+  "versionCode": 4102,
+  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.2/chunkspoke-latest.apk",
   "urls": [
-    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.1/chunkspoke-latest.apk",
-    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.1/chunkspoke-latest.apk"
+    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.2/chunkspoke-latest.apk",
+    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.2/chunkspoke-latest.apk"
   ],
   "pageUrl": "https://dukekang0124.github.io/chunkspoke/",
   "sha256": "207e61b9a1bae1e5ea4c6027ad21147256904ebbde81e4fc6c995531f33930f4",
   "size": 60605467,
-  "notes": "v1.10.1：修复「我的英语本」里复制进去的英文句子认不出词块。词块提取补了约 180 条常用短语与受控句型模板（如 be in charge of、tell me more、these days、look like、have a meeting、need to），日常句子能认出更多可学部分；词块库「我的词块」与磨耳朵空态改成如实报数——扫了几句、几句认出了、几句没有，不再只显示「还差 N 句」。仍不翻译、不猜词义；官方学习内容、判卷阈值与识别引擎零改动。",
+  "notes": "v1.10.2：修复授权漏洞——导入别人的备份文件，学习记录照常合并，但不再把「老用户」身份带到本机；清掉没有兑现的「前 200 名」与「原价 ¥128」，购买页改为「限时价 · 永久买断」；结算页的「下一场景」在授权不足时默认关闭。只发解锁码的 PRO 档，体验码档位已移除（此前未实装）。官方学习内容、判卷阈值与识别引擎零改动。",
   "parts": [
     {
       "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.1/parts/apk.part0",

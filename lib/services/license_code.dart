@@ -25,9 +25,13 @@ const int kLicenseCodeLength = 20;
 const String kConfusableChars = 'ILO';
 
 const String kEditionPro = 'PRO';
-const String kEditionTrial = 'TRIAL';
-const String kEditionBeta = 'BETA';
-const List<String> kEditions = [kEditionPro, kEditionTrial, kEditionBeta];
+
+/// 1.10.2（P0-2）：档位**只发 PRO**。
+///
+/// 原先把 TRIAL / BETA 列在这里，但码长固定 20（档位段 3 字符），22/21 字符的
+/// 体验码在长度关就被挡；即使绕过，`isPro` 也只认 PRO，激活了也不放行。
+/// 现在从源头收掉：脚本不再出这两个档位，解析层也不认它们。
+const List<String> kEditions = [kEditionPro];
 
 /// 免费区 = 生存 S0 + A–F 共 7 关（index < 7，167 块）；G 起需 PRO 或老用户身份。
 ///
@@ -44,7 +48,7 @@ class LicenseCode {
     required this.tag,
   });
 
-  /// 归一后的档位（PRO / TRIAL / BETA）。
+  /// 归一后的档位（当前只有 PRO）。
   final String edition;
   final String nonce;
   final String tag;
@@ -97,7 +101,7 @@ const Map<String, String> _editionEq = {
 String _editionKey(String s) =>
     s.split('').map((ch) => _editionEq[ch] ?? ch).join();
 
-/// 档位段容错匹配：PRO / TRIAL / BETA 各自的等价类。
+/// 档位段容错匹配：只认 PRO（O↔0 手输容错）。
 String? matchEdition(String seg) {
   final key = _editionKey(seg);
   for (final ed in kEditions) {

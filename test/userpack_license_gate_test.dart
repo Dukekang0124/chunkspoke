@@ -130,14 +130,15 @@ void main() {
   });
 
   // ── T-B1 档位矩阵 ─────────────────────────────────────────────────────
-  test('T-B1 档位矩阵：PRO/老用户放行；未激活、TRIAL、BETA、吊销一律锁', () async {
+  test('T-B1 档位矩阵：PRO/老用户放行；未激活、非 PRO、吊销一律锁', () async {
     expect(await _gateAllows(), isFalse, reason: '未激活机器不能白拿');
     expect(await _gateAllows(activatePro: true), isTrue, reason: 'PRO 必须放行');
     expect(await _gateAllows(legacy: true), isTrue, reason: '老用户终身全量');
-    expect(await _gateAllows(edition: kEditionTrial), isFalse,
-        reason: 'TRIAL 在 1.6.0 只解析不放行');
-    expect(await _gateAllows(edition: kEditionBeta), isFalse,
-        reason: 'BETA 只解析不放行');
+    // P0-2（1.10.2）：TRIAL/BETA 已不再发；即便 kv 被手改成这两个值也不放行。
+    expect(await _gateAllows(edition: 'TRIAL'), isFalse,
+        reason: '非 PRO 档位不放行（存量篡改防线）');
+    expect(await _gateAllows(edition: 'BETA'), isFalse,
+        reason: '非 PRO 档位不放行（存量篡改防线）');
     expect(await _gateAllows(edition: kEditionPro, verify: kVerifyRejected),
         isFalse, reason: '吊销的 PRO 等于没激活');
     expect(await _gateAllows(edition: kEditionPro, verify: kVerifyUnverified),
@@ -259,7 +260,6 @@ void main() {
     expect(plan.ignoredUserArchives, 1);
     final applied = await applyChannelImport(
         db: locked.p.database,
-        gate: locked.gate,
         text: export.json,
         store: locked.p.chunkStore,
         allowUserPackages: false);
@@ -279,7 +279,6 @@ void main() {
     final open = await _rig();
     final appliedOpen = await applyChannelImport(
         db: open.p.database,
-        gate: open.gate,
         text: export.json,
         store: open.p.chunkStore,
         allowUserPackages: true);
@@ -352,6 +351,9 @@ void main() {
     // 墙文案的价格/名额仍是单源常量。
     final lic = File('lib/screens/license_activate.dart').readAsStringSync();
     expect(lic.contains('kEarlyBirdPrice'), isTrue);
-    expect(lic.contains('kEarlyBirdSeats'), isTrue);
+    // P1-1（1.10.2）：名额承诺与无依据划线价已删，不许再回来
+    expect(lic.contains('kEarlyBirdSeats'), isFalse);
+    expect(lic.contains('kStandardPrice'), isFalse);
+    expect(lic.contains('前 200 名'), isFalse);
   });
 }

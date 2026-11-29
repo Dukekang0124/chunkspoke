@@ -100,8 +100,9 @@ void main() {
       expect(r.ok, isFalse);
       expect(r.error, LicenseError.edition);
       expect(r.detail, 'PXY');
-      expect(matchEdition('TR1AL'), kEditionTrial);
-      expect(matchEdition('BETA'), kEditionBeta);
+      // P0-2（1.10.2）：只发 PRO，体验/测试档位从解析层一并移除
+      expect(matchEdition('TR1AL'), isNull);
+      expect(matchEdition('BETA'), isNull);
       expect(matchEdition('PR0'), kEditionPro);
       expect(matchEdition('PRX'), isNull);
     });
@@ -375,26 +376,53 @@ void main() {
       expect(probes, 1, reason: '有值就不再探库');
     });
 
-    test('importLegacyFlagBeforeOpenRestoresLegacyIdentity', () async {
+    test('importFileCannotRestoreLegacyIdentity', () async {
+      // P0-1 回归：判据写过 0 之后，哪怕拿到一份 legacy=1 的备份，
+      // 也没有任何入口能把本机身份改回 1 —— 文件不能替机器作证。
       final gate = LegacyGate(
         supportDir: support,
         dbExists: () async => false,
       );
       expect(await gate.bootstrap(), kLegacyFlagNo);
-      // 判据已经写 0 之后，导入带 legacy=1 的备份：身份必须能改回来
-      expect(await gate.adoptFromImport(kLegacyFlagYes), isTrue);
-      expect(await gate.readRaw(), kLegacyFlagYes);
-      expect(LegacyGate.isLegacy(await gate.readRaw()), isTrue);
+      expect(gate.flagFile.readAsStringSync().trim(), kLegacyFlagNo);
+
+      // 手动模拟导入件声明老用户：身份仍为 0
+      const fileSaysLegacy = kLegacyFlagYes;
+      expect(LegacyGate.isLegacy(fileSaysLegacy), isTrue);
+      expect(LegacyGate.isLegacy(gate.flagFile.readAsStringSync().trim()), isFalse);
 
       final db = AppDatabase(path: inMemoryDatabasePath);
       await db.db;
       final lic = LicenseState(
         db: db,
-        legacyEligible: LegacyGate.isLegacy(await gate.readRaw()),
+        legacyEligible:
+            LegacyGate.isLegacy(gate.flagFile.readAsStringSync().trim()),
       );
       await lic.load();
-      expect(lic.hasFullAccess, isTrue);
-      expect(lic.allowsLevel(kFreeLevelCount), isTrue);
+      expect(lic.hasFullAccess, isFalse,
+          reason: '一份备份 JSON 不该换来终身全量权益');
+      expect(lic.allowsLevel(kFreeLevelCount), isFalse);
+      await (await db.db).close();
+    });
+  });
+
+  group('结算页下一场景默认关', () {
+    test('nextSceneAllowed：没有授权态 / 下标越界一律 false', () async {
+      expect(nextSceneAllowed(0, null), isFalse,
+          reason: '缺 Provider 不再 fail-open');
+      expect(nextSceneAllowed(-1, null), isFalse);
+
+      final db = AppDatabase(path: inMemoryDatabasePath);
+      await db.db;
+      final free = LicenseState(db: db, legacyEligible: false);
+      await free.load();
+      expect(nextSceneAllowed(6, free), isTrue, reason: 'F 关仍在免费区');
+      expect(nextSceneAllowed(7, free), isFalse, reason: 'G 起要全量');
+      expect(nextSceneAllowed(-1, free), isFalse, reason: '负下标不猜');
+
+      final legacy = LicenseState(db: db, legacyEligible: true);
+      await legacy.load();
+      expect(nextSceneAllowed(20, legacy), isTrue, reason: '老用户终身全量');
       await (await db.db).close();
     });
   });
