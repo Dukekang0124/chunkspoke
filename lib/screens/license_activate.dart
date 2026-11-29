@@ -246,7 +246,7 @@ Future<void> showLicenseWallSheet(
                   children: [
                     Row(
                       children: [
-                        Text('早鸟价 ',
+                        Text('限时价 ',
                             style:
                                 TextStyle(color: kTextSecondary, fontSize: 13)),
                         Text('¥$kEarlyBirdPrice',
@@ -260,7 +260,7 @@ Future<void> showLicenseWallSheet(
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text('限时价 · 永久买断',
+                    Text('限时价 · 一次买断',
                         style: TextStyle(color: kTextMuted, fontSize: 12)),
                   ],
                 ),
@@ -379,7 +379,7 @@ class _WechatPurchaseSheetState extends State<_WechatPurchaseSheet> {
               _stepRow(1, '微信加我', '搜微信号 $kWechatId，或截图去微信扫一扫'),
               const SizedBox(height: 10),
               _stepRow(
-                  2, '转账 ¥$kEarlyBirdPrice', '备注「解锁码」，早鸟价限时'),
+                  2, '转账 ¥$kEarlyBirdPrice', '备注「解锁码」，限时价'),
               const SizedBox(height: 10),
               _stepRow(3, '拿码激活', '我发你 20 位码，粘贴到 App 就好'),
               const SizedBox(height: 18),

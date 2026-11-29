@@ -437,7 +437,7 @@ class _CompletionViewState extends State<CompletionView>
               style: TextStyle(
                   color: kText, fontSize: 15, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          Text('$counts早鸟 ¥$kEarlyBirdPrice 永久买断',
+          Text('$counts限时价 ¥$kEarlyBirdPrice · 一次买断',
               style: TextStyle(color: kTextSecondary, fontSize: 13)),
           const SizedBox(height: 10),
           SizedBox(

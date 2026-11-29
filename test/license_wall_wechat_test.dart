@@ -52,8 +52,10 @@ void main() {
   testWidgets('墙点 sheet：价格行 + 两个出口 + 不骚扰的三级按钮', (tester) async {
     await openWall(tester);
     expect(find.text('¥$kEarlyBirdPrice'), findsOneWidget,
-        reason: '早鸟价必须写在墙上，不能只写「输入解锁码」');
-    expect(find.text('限时价 · 永久买断'), findsOneWidget);
+        reason: '限时价必须写在墙上，不能只写「输入解锁码」');
+    expect(find.text('限时价 · 一次买断'), findsOneWidget);
+    expect(find.textContaining('早鸟'), findsNothing,
+        reason: 'P1-1：「早鸟」隐含名额承诺，统一为「限时价」（1.10.3）');
     expect(find.textContaining('原价'), findsNothing,
         reason: 'P1-1：无成交依据的划线价不得出现');
     expect(find.textContaining('前 200 名'), findsNothing,

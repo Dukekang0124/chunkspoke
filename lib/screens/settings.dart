@@ -439,7 +439,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       // 换行是刻意的：trailing 占掉右侧宽度后，「永久买断」会被拦腰折断（永/久买断），
       // 与其靠字宽去赌，不如把价格整行放在第二行。
       subtitle =
-          '已解锁 生存 S0 + A–F（$freeChunks/$totalChunks 块）\n早鸟 ¥$kEarlyBirdPrice 永久买断';
+          '免费可用 生存 S0 + A–F（$freeChunks/$totalChunks 块）\n限时价 ¥$kEarlyBirdPrice · 一次买断';
     }
 
     return Container(
