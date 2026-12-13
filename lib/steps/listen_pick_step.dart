@@ -44,6 +44,7 @@ class ListenPickStep extends StatefulWidget {
 
 class _ListenPickStepState extends State<ListenPickStep> {
   late final List<double> _rates;
+
   /// 用户语速档位倍率：三档绝对语速与「慢/常/快」标签阈值同源缩放。
   late final double _scale;
   late List<String> _options;
@@ -56,6 +57,9 @@ class _ListenPickStepState extends State<ListenPickStep> {
   bool _roundMissed = false;
   String? _wrongText;
   double _shake = 0;
+
+  /// 朗读不可用：改为「看文本自评」的明确兜底，不再反复弹修复框。
+  bool _ttsMissing = false;
 
   TtsService get _tts => Provider.of<TtsService>(context, listen: false);
   double get _rate => _rates[_round.clamp(0, _rates.length - 1)];
@@ -72,8 +76,9 @@ class _ListenPickStepState extends State<ListenPickStep> {
     _scale = _tts.profile.speed.factor;
     _rates = listenRates(reviewMode: widget.rounds <= 2, scale: _scale);
     _buildOptions();
+    _ttsMissing = !_tts.available;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _play();
+      if (mounted && !_ttsMissing) _play();
     });
   }
 
@@ -84,9 +89,7 @@ class _ListenPickStepState extends State<ListenPickStep> {
       for (final lv in content.levels)
         for (final c in lv.chunks)
           if (c.text != target) c.text,
-      ...widget.level.chunks
-          .where((c) => c.text != target)
-          .map((c) => c.text),
+      ...widget.level.chunks.where((c) => c.text != target).map((c) => c.text),
     }.toList()
       ..shuffle();
     _options = [target, ...others.take(2)]..shuffle();
@@ -94,10 +97,36 @@ class _ListenPickStepState extends State<ListenPickStep> {
 
   /// 慢/常/快速走系统引擎；系统引擎不可用时退回默认语速（不阻断听辨）。
   Future<void> _play() async {
+    if (_ttsMissing) return;
     final ok = await _tts.speakAtRate(widget.chunk.text, _rate);
     if (!ok && mounted) {
+      // 一次失败即切到持久兜底卡：给出替代方案，避免每轮重复弹框。
+      setState(() => _ttsMissing = true);
       speakOrHint(context, _tts, widget.chunk.text);
     }
+  }
+
+  /// 用户手动复检朗读能力：恢复后回到正常听辨，否则保持文本兜底。
+  Future<void> _retryTts() async {
+    await _tts.recheck();
+    if (!mounted) return;
+    setState(() => _ttsMissing = !_tts.available);
+    if (_tts.available) {
+      _play();
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+        content: Text('仍然无法朗读，可先看文本完成听辨'),
+        duration: Duration(seconds: 2),
+      ));
+    }
+  }
+
+  void _finishWithoutAudio() {
+    widget.onDone(ListenPickResult(
+      hits: 0,
+      rounds: _rates.length,
+      attempts: _rates.length,
+    ));
   }
 
   void _pick(String s) {
@@ -148,6 +177,7 @@ class _ListenPickStepState extends State<ListenPickStep> {
 
   @override
   Widget build(BuildContext context) {
+    if (_ttsMissing) return _ttsFallbackView();
     final total = _rates.length;
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -175,26 +205,30 @@ class _ListenPickStepState extends State<ListenPickStep> {
             ],
           ),
           const SizedBox(height: 10),
-          Text('听音频，选出你听到的「词块」',
-              style: TextStyle(color: kTextSecondary)),
+          Text('听音频，选出你听到的「词块」', style: TextStyle(color: kTextSecondary)),
           const SizedBox(height: 12),
           IconButton(
             icon: Icon(Icons.volume_up, color: kPrimary, size: 40),
             onPressed: _play,
           ),
-          if (_roundPassed) _RoundBanner(
-            icon: Icons.check_circle,
-            color: kUnlocked,
-            text: '这轮听对了！',
-          ) else if (_revealed) _RoundBanner(
-            icon: Icons.lightbulb,
-            color: kPrimary,
-            text: '没听出来也没关系，答案已标出，记住它',
-          ) else if (_wrongThisRound > 0) _RoundBanner(
-            icon: Icons.hearing,
-            color: kPrimary,
-            text: '差一点，再听一遍试试',
-          ),
+          if (_roundPassed)
+            _RoundBanner(
+              icon: Icons.check_circle,
+              color: kUnlocked,
+              text: '这轮听对了！',
+            )
+          else if (_revealed)
+            _RoundBanner(
+              icon: Icons.lightbulb,
+              color: kPrimary,
+              text: '没听出来也没关系，答案已标出，记住它',
+            )
+          else if (_wrongThisRound > 0)
+            _RoundBanner(
+              icon: Icons.hearing,
+              color: kPrimary,
+              text: '差一点，再听一遍试试',
+            ),
           const SizedBox(height: 8),
           AnimatedContainer(
             duration: Motion.of(context).dur(150),
@@ -238,15 +272,14 @@ class _ListenPickStepState extends State<ListenPickStep> {
                                   Icon(Icons.check_circle,
                                       color: kUnlocked, size: 18),
                                 if (_revealed && s == _wrongText)
-                                  Icon(Icons.close,
-                                      color: kError, size: 18),
+                                  Icon(Icons.close, color: kError, size: 18),
                                 if ((_roundPassed || _revealed) &&
                                     s == widget.chunk.text)
                                   const SizedBox(width: 6),
                                 Text(s,
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                        color: kText, fontSize: 17)),
+                                    style:
+                                        TextStyle(color: kText, fontSize: 17)),
                               ],
                             ),
                           ),
@@ -279,6 +312,76 @@ class _ListenPickStepState extends State<ListenPickStep> {
                     style: TextStyle(color: kOnPrimary, fontSize: 16)),
               ),
             ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  /// TTS 不可用时的替代方案：看文本读一遍自评，流程照常继续（不计听辨星）。
+  Widget _ttsFallbackView() {
+    final cn = widget.chunk.meaningCN.trim();
+    return Padding(
+      key: const Key('listenTtsFallback'),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          const SizedBox(height: 10),
+          Icon(Icons.volume_off, color: kTextMuted, size: 36),
+          const SizedBox(height: 8),
+          Text('这台设备暂时无法朗读英文', style: TextStyle(color: kText, fontSize: 17)),
+          const SizedBox(height: 6),
+          Text(
+              '听辨改为「看文本自评」：先看词块读一遍，再点完成。'
+              '这一项不计听辨星，但学习流程会照常继续。',
+              textAlign: TextAlign.center,
+              style:
+                  TextStyle(color: kTextSecondary, fontSize: 13, height: 1.5)),
+          const SizedBox(height: 18),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            decoration: BoxDecoration(
+              color: kBg.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: kBorderStrong),
+            ),
+            child: Column(
+              children: [
+                Text(widget.chunk.text,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: kText,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600)),
+                if (cn.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(cn,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kTextSecondary, fontSize: 13)),
+                ],
+              ],
+            ),
+          ),
+          const Spacer(),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              key: const Key('listenTtsFallbackDone'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimary,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              onPressed: _finishWithoutAudio,
+              child: Text('我读完了，继续',
+                  style: TextStyle(color: kOnPrimary, fontSize: 16)),
+            ),
+          ),
+          TextButton(
+            key: const Key('listenTtsRetry'),
+            onPressed: _retryTts,
+            child: Text('重试朗读', style: TextStyle(color: kTextMuted)),
+          ),
           const SizedBox(height: 8),
         ],
       ),

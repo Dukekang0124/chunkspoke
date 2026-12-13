@@ -4,8 +4,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'asr_budget.dart';
 import 'audio_format.dart';
-import 'speech_judge.dart'
-    show wordClose, tokenizeSpeech, isFunctionWord;
+import 'speech_judge.dart' show wordClose, tokenizeSpeech, isFunctionWord;
 import 'vosk_engine.dart';
 import 'zipformer_asr.dart';
 
@@ -109,17 +108,77 @@ bool openTranscriptPoor({
 }
 
 /// 目标文本的内容词（去掉虚词），作为降级重识的「关键词」。
-List<String> asrKeywords(String text) =>
-    tokenizeSpeech(text).where((w) => !isFunctionWord(w)).toList(growable: false);
+List<String> asrKeywords(String text) => tokenizeSpeech(text)
+    .where((w) => !isFunctionWord(w))
+    .toList(growable: false);
 
 const Set<String> _stopwords = {
-  'a', 'an', 'the', 'is', 'am', 'are', 'was', 'were', 'be', 'been',
-  'being', 'to', 'of', 'in', 'on', 'at', 'for', 'and', 'or', 'but',
-  'with', 'that', 'this', 'it', 'you', 'i', 'he', 'she', 'we', 'they',
-  'my', 'your', 'his', 'her', 'our', 'their', 'me', 'us', 'them', 'as',
-  'by', 'from', 'into', 'about', 'over', 'up', 'down', 'out', 'so',
-  'not', 'no', 'yes', 'do', 'did', 'does', 'have', 'has', 'had',
-  'will', 'would', 'can', 'could', 'should', 'may', 'might', 'must',
+  'a',
+  'an',
+  'the',
+  'is',
+  'am',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'being',
+  'to',
+  'of',
+  'in',
+  'on',
+  'at',
+  'for',
+  'and',
+  'or',
+  'but',
+  'with',
+  'that',
+  'this',
+  'it',
+  'you',
+  'i',
+  'he',
+  'she',
+  'we',
+  'they',
+  'my',
+  'your',
+  'his',
+  'her',
+  'our',
+  'their',
+  'me',
+  'us',
+  'them',
+  'as',
+  'by',
+  'from',
+  'into',
+  'about',
+  'over',
+  'up',
+  'down',
+  'out',
+  'so',
+  'not',
+  'no',
+  'yes',
+  'do',
+  'did',
+  'does',
+  'have',
+  'has',
+  'had',
+  'will',
+  'would',
+  'can',
+  'could',
+  'should',
+  'may',
+  'might',
+  'must',
   'there',
 };
 
@@ -157,6 +216,10 @@ class SpeechService {
   /// 加载 Vosk 离线识别引擎（默认必通）。成功/失败据此决定降级或报错。
   Future<bool> initVosk() => _transcriber.init();
 
+  /// 当前实际使用的离线引擎；测试注入的假转写器返回 null。
+  /// 页面据此订阅 [SpeechEngine.stateListenable]，模型后台下载完成后自动启用。
+  SpeechEngine? get engine => _transcriber is SpeechEngine ? _transcriber : null;
+
   bool get voskReady => _transcriber.isReady;
   bool get voskFailed => _transcriber.failed;
 
@@ -193,9 +256,8 @@ class SpeechService {
       return vosk;
     }
     // 兜底：Vosk 什么都没听出来（静音/损坏/模型未就绪）才轮到增强包。
-    final enhanced = await EnhancedAsrService.instance
-        .transcribeOpen(wavPath,
-            hotwords: asrHotwordsFrom((e2ePhrases ?? const []).join(' ')));
+    final enhanced = await EnhancedAsrService.instance.transcribeOpen(wavPath,
+        hotwords: asrHotwordsFrom((e2ePhrases ?? const []).join(' ')));
     if (useEnhancedFirstPass(
         voskHasText: false,
         enhancedHasText: enhanced?.text.trim().isNotEmpty ?? false)) {
@@ -224,8 +286,8 @@ class SpeechService {
     AsrRetryResult? best;
     if (!skipEnhanced) {
       try {
-        final e = await EnhancedAsrService.instance.transcribeOpen(wavPath,
-            hotwords: asrHotwordsFrom(target));
+        final e = await EnhancedAsrService.instance
+            .transcribeOpen(wavPath, hotwords: asrHotwordsFrom(target));
         if (e != null && e.text.trim().isNotEmpty) {
           final cand = AsrRetryResult(
             text: e.text.trim(),
@@ -249,8 +311,7 @@ class SpeechService {
     if (key.isNotEmpty && region.isNotEmpty) {
       final t = await transcribeAzure(wavPath, key, region);
       if (t.trim().isNotEmpty) {
-        final cand =
-            AsrRetryResult(text: t.trim(), source: AsrSource.azure);
+        final cand = AsrRetryResult(text: t.trim(), source: AsrSource.azure);
         if (best == null ||
             !openTranscriptPoor(
                 text: cand.text, target: target, keywords: keywords)) {
@@ -313,7 +374,8 @@ class SpeechService {
   TextMatchResult textMatch(String expected, String recognized) {
     final core = _coreWords(expected);
     if (core.isEmpty) {
-      return TextMatchResult(recognized: recognized, score: 100, hitRate: 1.0, passed: true);
+      return TextMatchResult(
+          recognized: recognized, score: 100, hitRate: 1.0, passed: true);
     }
     final recTokens = _normalize(recognized)
         .split(' ')
@@ -339,7 +401,11 @@ class SpeechService {
     }
     final hitRate = hit / core.length;
     final score = (60 + 40 * hitRate).round();
-    return TextMatchResult(recognized: recognized, score: score, hitRate: hitRate, passed: hitRate >= 0.6);
+    return TextMatchResult(
+        recognized: recognized,
+        score: score,
+        hitRate: hitRate,
+        passed: hitRate >= 0.6);
   }
 
   /// L1：Azure Pronunciation Assessment（REST）。
@@ -366,7 +432,8 @@ class SpeechService {
             url,
             headers: {
               'Ocp-Apim-Subscription-Key': key,
-              'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=$kCaptureSampleRate',
+              'Content-Type':
+                  'audio/wav; codecs=audio/pcm; samplerate=$kCaptureSampleRate',
               'Pronunciation-Assessment': paHeader,
               'Accept': 'application/json',
             },
@@ -386,7 +453,11 @@ class SpeechService {
             accuracy: acc, fluency: flu, completeness: comp, passed: acc >= 60);
       }
       return PronunciationResult(
-          accuracy: 0, fluency: 0, completeness: 0, passed: false, error: 'HTTP ${resp.statusCode}');
+          accuracy: 0,
+          fluency: 0,
+          completeness: 0,
+          passed: false,
+          error: 'HTTP ${resp.statusCode}');
     } catch (e) {
       return PronunciationResult(
           accuracy: 0, fluency: 0, completeness: 0, passed: false, error: '$e');
@@ -394,7 +465,8 @@ class SpeechService {
   }
 
   /// L4：Azure STT 转写（REST）。返回识别文本；失败/离线返回空串（交上层降级）。
-  Future<String> transcribeAzure(String audioPath, String key, String region) async {
+  Future<String> transcribeAzure(
+      String audioPath, String key, String region) async {
     try {
       final url = Uri.parse(
         'https://$region.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=detailed',
@@ -405,7 +477,8 @@ class SpeechService {
             url,
             headers: {
               'Ocp-Apim-Subscription-Key': key,
-              'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=$kCaptureSampleRate',
+              'Content-Type':
+                  'audio/wav; codecs=audio/pcm; samplerate=$kCaptureSampleRate',
               'Accept': 'application/json',
             },
             body: bytes,

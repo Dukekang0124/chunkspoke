@@ -27,21 +27,40 @@ class _FtueScreenState extends State<FtueScreen> {
   @override
   void initState() {
     super.initState();
+    SpeechEngine.instance.stateListenable.addListener(_onEngineState);
     final tts = Provider.of<TtsService>(context, listen: false);
-    Future.delayed(const Duration(milliseconds: 300),
-        () { if (mounted) setState(() => s1 = true); });
-    Future.delayed(const Duration(milliseconds: 700),
-        () { if (mounted) setState(() => s2 = true); });
-    Future.delayed(const Duration(milliseconds: 1100),
-        () { if (mounted) setState(() => s3 = true); });
-    Future.delayed(const Duration(milliseconds: 1500),
-        () { if (mounted) tts.speak("I'd like a cup of coffee."); });
-    Future.delayed(const Duration(milliseconds: 2200),
-        () { if (mounted) setState(() => showStart = true); });
+    Future.delayed(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => s1 = true);
+    });
+    Future.delayed(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => s2 = true);
+    });
+    Future.delayed(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => s3 = true);
+    });
+    Future.delayed(const Duration(milliseconds: 1500), () {
+      if (mounted) tts.speak("I'd like a cup of coffee.");
+    });
+    Future.delayed(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => showStart = true);
+    });
     // P0-2.2 前置：首次开口的两道前置关（麦克风权限 + 41MB 语音引擎）提前到引导页完成，
     // 练习环节不再被这两步打断（报告实测的「连闯三关」最大流失点）。
     // 权限是系统级、全局生效；引擎是单例、预热后练习直接可用，且不在 initState 阻塞「开始学习」。
     _prep();
+  }
+
+  void _onEngineState() {
+    if (!mounted) return;
+    final next = SpeechEngine.instance.state;
+    if (next == _engine) return;
+    setState(() => _engine = next);
+  }
+
+  @override
+  void dispose() {
+    SpeechEngine.instance.stateListenable.removeListener(_onEngineState);
+    super.dispose();
   }
 
   Future<void> _prep() async {
@@ -62,9 +81,10 @@ class _FtueScreenState extends State<FtueScreen> {
     // ASR-208 §一.4：新用户第一站 = 生存 S0（可选模块），由 progressionTarget
     // 单源决定；拿不到才退回 A（内容包异常时不能把人卡在引导里）。
     final level = progressionTarget(content.levels, const {}) ??
-        content.levels.firstWhere((l) => l.id == 'A',
-            orElse: () => content.levels.first);
-    await Provider.of<ProgressService>(context, listen: false).setSeenFtue(true);
+        content.levels
+            .firstWhere((l) => l.id == 'A', orElse: () => content.levels.first);
+    await Provider.of<ProgressService>(context, listen: false)
+        .setSeenFtue(true);
     if (!mounted) return;
     final nav = Navigator.of(context);
     // P0 修复：先把「场景列表(AppNav)」作为栈底落地，再在其上进入练习页。
@@ -95,7 +115,8 @@ class _FtueScreenState extends State<FtueScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Text('ChunkSpoke',
-                  style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: kText)),
+                  style: TextStyle(
+                      fontSize: 34, fontWeight: FontWeight.bold, color: kText)),
               const SizedBox(height: 8),
               Text('用词块思考，用英语开口。',
                   style: TextStyle(fontSize: 16, color: kTextSecondary)),
@@ -124,8 +145,7 @@ class _FtueScreenState extends State<FtueScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(_micOk ? Icons.check_circle : Icons.mic,
-                        size: 15,
-                        color: _micOk ? kUnlocked : kTextMuted),
+                        size: 15, color: _micOk ? kUnlocked : kTextMuted),
                     const SizedBox(width: 4),
                     Text(_micOk ? '麦克风已授权' : '麦克风待授权',
                         style: TextStyle(fontSize: 12, color: kTextMuted)),
@@ -143,11 +163,12 @@ class _FtueScreenState extends State<FtueScreen> {
                                 ? kWarning
                                 : kTextMuted),
                     const SizedBox(width: 4),
-                    Text(_engine == EngineState.ready
-                        ? '语音引擎就绪'
-                        : _engine == EngineState.failed
-                            ? '引擎不可用(可降级)'
-                            : '引擎准备中…',
+                    Text(
+                        _engine == EngineState.ready
+                            ? '语音引擎就绪'
+                            : _engine == EngineState.failed
+                                ? '引擎不可用(可降级)'
+                                : '引擎准备中…',
                         style: TextStyle(fontSize: 12, color: kTextMuted)),
                   ],
                 ),
@@ -158,7 +179,8 @@ class _FtueScreenState extends State<FtueScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: kPrimary,
                       padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: _start,
                     child: Text('开始学习',

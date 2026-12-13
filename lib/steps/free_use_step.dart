@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
@@ -16,6 +17,7 @@ import '../ui/feedback.dart';
 import '../ui/machine_unsure_card.dart';
 import '../ui/motion.dart';
 import '../ui/permission_preprompt.dart';
+import '../services/vosk_engine.dart' show EngineState;
 import 'l4_step.dart' show machineUncertain;
 
 /// ⑤ 自由造句 + 场景应用：用今天的词块说/写一句自己的话。
@@ -63,9 +65,11 @@ class _FreeUseStepState extends State<FreeUseStep> {
   AsrSource? _asrSrc;
   String _thinkingText = '识别中…';
   SilenceAutoStop? _silence;
+  ValueListenable<EngineState>? _engineState;
 
   TtsService get _tts => Provider.of<TtsService>(context, listen: false);
-  ProgressService get _p => Provider.of<ProgressService>(context, listen: false);
+  ProgressService get _p =>
+      Provider.of<ProgressService>(context, listen: false);
 
   @override
   void initState() {
@@ -86,10 +90,23 @@ class _FreeUseStepState extends State<FreeUseStep> {
       CrashLog.write('FreeUse.perm: $e', st);
       if (mounted) setState(() => _micBlocked = true);
     });
+    _engineState = _speech.engine?.stateListenable;
+    _engineState?.addListener(_onEngineState);
+  }
+
+  void _onEngineState() {
+    final st = _engineState?.value;
+    if (!mounted) return;
+    if (st == EngineState.ready && !_micReady) {
+      setState(() => _micReady = true);
+    } else if (st == EngineState.failed && _micReady) {
+      setState(() => _micReady = false);
+    }
   }
 
   @override
   void dispose() {
+    _engineState?.removeListener(_onEngineState);
     _silence?.detach();
     if (_listening) _rec.stop();
     _rec.stopPlay();
@@ -98,8 +115,8 @@ class _FreeUseStepState extends State<FreeUseStep> {
   }
 
   void _check() {
-    final v = judgeFreeUse(
-        input: _controller.text, chunkText: widget.chunk.text);
+    final v =
+        judgeFreeUse(input: _controller.text, chunkText: widget.chunk.text);
     final guardOk = !_fromVoice || (_guard?.ok ?? false);
     setState(() {
       _verdict = v;
@@ -240,7 +257,12 @@ class _FreeUseStepState extends State<FreeUseStep> {
       final path = await _rec.stop();
       _recPath = path;
       if (path == null) {
-        if (mounted) setState(() { _thinking = false; _micBlocked = true; });
+        if (mounted) {
+          setState(() {
+            _thinking = false;
+            _micBlocked = true;
+          });
+        }
         return;
       }
       String text = '';
@@ -252,13 +274,13 @@ class _FreeUseStepState extends State<FreeUseStep> {
             e2ePhrases: [widget.referenceText, widget.chunk.text]));
         // S1：多候选里挑一条真用上词块的（小模型常把 what 听成 ud，
         // 但第 2/3 条候选往往是对的）。挑不回来则退回主候选，交给 S0/S2。
-        text = pickChunkCandidate(
-            [r.text, ...r.alternatives], widget.chunk.text);
+        text =
+            pickChunkCandidate([r.text, ...r.alternatives], widget.chunk.text);
         confs = r.wordConfidences;
         src = _speech.lastOpenSource;
       } else if (_p.azureKey != null && _p.azureRegion != null) {
-        text = await _speech.transcribeAzure(
-            path, _p.azureKey!, _p.azureRegion!);
+        text =
+            await _speech.transcribeAzure(path, _p.azureKey!, _p.azureRegion!);
         src = AsrSource.azure;
       }
       if (!mounted) return;
@@ -324,17 +346,15 @@ class _FreeUseStepState extends State<FreeUseStep> {
   Widget build(BuildContext context) {
     final v = _verdict;
     // uncertain 不套 asrVerdictFor 的「✗ 没用上」——那会与下方确认卡自相矛盾。
-    final av = (_fromVoice &&
-            _guard != null &&
-            v != null &&
-            v.reason != 'uncertain')
-        ? asrVerdictFor(
-            guard: _guard!,
-            targetHit: v.pass,
-            targetLabel: widget.chunk.text,
-            passText: _confirmedByUser ? '✓ 目标块用上了（按你的确认）' : '✓ 目标块用上了',
-          )
-        : null;
+    final av =
+        (_fromVoice && _guard != null && v != null && v.reason != 'uncertain')
+            ? asrVerdictFor(
+                guard: _guard!,
+                targetHit: v.pass,
+                targetLabel: widget.chunk.text,
+                passText: _confirmedByUser ? '✓ 目标块用上了（按你的确认）' : '✓ 目标块用上了',
+              )
+            : null;
     final needConfirm = v != null &&
         v.reason == 'uncertain' &&
         _fromVoice &&
@@ -376,11 +396,11 @@ class _FreeUseStepState extends State<FreeUseStep> {
                                 fontSize: 17,
                                 fontWeight: FontWeight.w600)),
                         const SizedBox(height: 4),
-                        Text('场景：${sceneCn(widget.level.theme)}'
+                        Text(
+                            '场景：${sceneCn(widget.level.theme)}'
                             '${widget.chunk.meaningCN.trim().isEmpty ? '' : ' · ${widget.chunk.meaningCN}'}',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                                color: kTextMuted, fontSize: 12)),
+                            style: TextStyle(color: kTextMuted, fontSize: 12)),
                       ],
                     ),
                   ),
@@ -399,8 +419,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
                     style: TextStyle(color: kText, fontSize: 16),
                     decoration: InputDecoration(
                       hintText: '用英文写下或说出你的句子，把词块放进今天的场景…',
-                      hintStyle: TextStyle(
-                          color: kTextFaint, fontSize: 13),
+                      hintStyle: TextStyle(color: kTextFaint, fontSize: 13),
                       filled: true,
                       fillColor: kCard,
                       border: OutlineInputBorder(
@@ -424,10 +443,9 @@ class _FreeUseStepState extends State<FreeUseStep> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: kBorderStrong),
                       ),
-                      child: Text(
-                          '你说：$_asrRaw${_srcLabel(_asrSrc)}',
-                          style: TextStyle(
-                              color: kTextSecondary, fontSize: 13)),
+                      child: Text('你说：$_asrRaw${_srcLabel(_asrSrc)}',
+                          style:
+                              TextStyle(color: kTextSecondary, fontSize: 13)),
                     ),
                   const SizedBox(height: 10),
                   if (v != null)
@@ -493,16 +511,21 @@ class _FreeUseStepState extends State<FreeUseStep> {
                     // §30.3-2 预卷：手指按下即起采（原生 400ms 环形缓冲），
                     // onPressed 进入正式录音时回灌缓冲；取消/3s 未开始由原生自释放。
                     onPointerDown: (_) {
-                      if (!_listening && !_thinking && _micReady && !_micBlocked) {
+                      if (!_listening &&
+                          !_thinking &&
+                          _micReady &&
+                          !_micBlocked) {
                         _rec.arm();
                       }
                     },
                     onPointerCancel: (_) => _rec.disarm(),
                     child: OutlinedButton.icon(
-                      onPressed:
-                          (_micBlocked || !_micReady || _thinking) ? null : _toggleMic,
+                      onPressed: (_micBlocked || !_micReady || _thinking)
+                          ? null
+                          : _toggleMic,
                       icon: Icon(_listening ? Icons.stop : Icons.mic,
-                          color: _listening ? kPrimary : kTextSecondary, size: 18),
+                          color: _listening ? kPrimary : kTextSecondary,
+                          size: 18),
                       label: Text(
                           _thinking
                               ? _thinkingText
@@ -516,8 +539,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
                     onPressed: _check,
-                    child: Text('检查句子',
-                        style: TextStyle(color: kOnPrimary)),
+                    child: Text('检查句子', style: TextStyle(color: kOnPrimary)),
                   ),
                 ),
               ],
@@ -526,6 +548,13 @@ class _FreeUseStepState extends State<FreeUseStep> {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('麦克风或识别不可用，直接打字也可以',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: kTextFaint, fontSize: 11)),
+              )
+            else if (!_micReady)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('识别引擎准备中…先打字完成也可以',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: kTextFaint, fontSize: 11)),
               ),
@@ -580,8 +609,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _retryHeard,
-                    child: const Text('再说一遍',
-                        style: TextStyle(fontSize: 13)),
+                    child: const Text('再说一遍', style: TextStyle(fontSize: 13)),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -610,8 +638,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('母语者参考',
-                style: TextStyle(color: kPrimary, fontSize: 12)),
+            Text('母语者参考', style: TextStyle(color: kPrimary, fontSize: 12)),
             const SizedBox(height: 4),
             Text(
                 widget.referenceText.trim().isEmpty
@@ -621,8 +648,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
             if (widget.meaningCN.isNotEmpty) ...[
               const SizedBox(height: 2),
               Text(widget.meaningCN,
-                  style:
-                      TextStyle(color: kTextMuted, fontSize: 12)),
+                  style: TextStyle(color: kTextMuted, fontSize: 12)),
             ],
             Align(
               alignment: Alignment.centerRight,

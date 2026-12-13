@@ -3,7 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show
+        ValueListenable,
+        ValueNotifier,
+        debugPrint,
+        kDebugMode,
+        visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
@@ -56,8 +62,11 @@ abstract class Transcriber {
 /// 从 16 位单声道 WAV 提取 PCM 数据（跳过 RIFF 头，定位 'data' 子块）。
 /// 兼容非标准 44 字节头（遍历 chunk）。
 Uint8List pcmFromWav(Uint8List wav) {
-  if (wav.length < 12 || wav[0] != 0x52 || wav[1] != 0x49 || // 'RI'
-      wav[8] != 0x57 || wav[9] != 0x41) {
+  if (wav.length < 12 ||
+      wav[0] != 0x52 ||
+      wav[1] != 0x49 || // 'RI'
+      wav[8] != 0x57 ||
+      wav[9] != 0x41) {
     // 'WA'（WAVE）
     return Uint8List(0);
   }
@@ -188,7 +197,8 @@ class VoskTranscriber implements Transcriber {
   Future<VoskResult> transcribeOpen(String wavPath) => transcribeFree(wavPath);
 
   /// 用给定词表（null=无约束）跑一次识别，返回文本 + 置信度。
-  Future<VoskResult> _runRecognizer(Uint8List pcm, List<String>? grammar) async {
+  Future<VoskResult> _runRecognizer(
+      Uint8List pcm, List<String>? grammar) async {
     final rec = await _plugin.createRecognizer(
       model: _model!,
       sampleRate: kCaptureSampleRate, // §30.3-8 单一真源：与录制/评测同源
@@ -258,7 +268,9 @@ VoskParsedJson parseVoskFinalJson(String rawJson) {
     final out = <double>[];
     if (arr is List) {
       for (final e in arr) {
-        if (e is Map && e['conf'] is num) out.add((e['conf'] as num).toDouble());
+        if (e is Map && e['conf'] is num) {
+          out.add((e['conf'] as num).toDouble());
+        }
       }
     }
     return out;
@@ -268,9 +280,8 @@ VoskParsedJson parseVoskFinalJson(String rawJson) {
   if (confs.isEmpty) confs = confsOf(firstAlt?['result']);
 
   final top = res['confidence'] ?? firstAlt?['confidence'];
-  final double? mean = confs.isEmpty
-      ? null
-      : confs.reduce((a, b) => a + b) / confs.length;
+  final double? mean =
+      confs.isEmpty ? null : confs.reduce((a, b) => a + b) / confs.length;
   return VoskParsedJson(text, top is num ? top.toDouble() : mean, confs,
       alternatives: alts);
 }
@@ -294,7 +305,8 @@ enum EngineState { unknown, downloading, extracting, loading, ready, failed }
 /// 全局识别引擎：单例共享一次模型加载，SAY / L4 / 设置页共用，避免重复下载/解压 40MB 模型。
 /// 实现 [Transcriber]，可直接作为 SpeechService 的默认转写器。
 class SpeechEngine implements Transcriber {
-  SpeechEngine._({ModelManager? manager, Future<bool> Function(String)? createModel})
+  SpeechEngine._(
+      {ModelManager? manager, Future<bool> Function(String)? createModel})
       : _injectedManager = manager,
         _injectedCreateModel = createModel;
 
@@ -313,6 +325,8 @@ class SpeechEngine implements Transcriber {
   final VoskTranscriber _impl = VoskTranscriber();
 
   EngineState _state = EngineState.unknown;
+  final ValueNotifier<EngineState> _stateNotifier =
+      ValueNotifier<EngineState>(EngineState.unknown);
   Future<bool>? _inFlight;
   int _createModelFailures = 0;
   String? _lastError;
@@ -320,6 +334,15 @@ class SpeechEngine implements Transcriber {
   ModelManager? _manager;
 
   EngineState get state => _state;
+
+  /// 状态变化可监听（1.10.4：模型下载改为后台后，页面据此自动启用离线识别）。
+  /// 单例常驻，不 dispose；订阅方负责取消。
+  ValueListenable<EngineState> get stateListenable => _stateNotifier;
+
+  void _setState(EngineState next) {
+    _state = next;
+    _stateNotifier.value = next;
+  }
 
   /// 是否已加载（内存标志，进程生命周期内只初始化一次）。
   bool get isLoaded => _state == EngineState.ready;
@@ -388,7 +411,7 @@ class SpeechEngine implements Transcriber {
     await manager.resetIncomplete();
     _lastError = null;
     _createModelFailures = 0;
-    _state = EngineState.unknown;
+    _setState(EngineState.unknown);
   }
 
   /// 并发保护：同一时刻只有一次初始化在途；重复调用等待同一次结果。
@@ -407,21 +430,21 @@ class SpeechEngine implements Transcriber {
     StreamSubscription<ModelProgress>? sub;
     try {
       sub = manager.progress.listen((p) {
-        _state = p.phase == ModelPhase.downloading
+        _setState(p.phase == ModelPhase.downloading
             ? EngineState.downloading
-            : EngineState.extracting;
+            : EngineState.extracting);
       });
-      _state = EngineState.downloading;
+      _setState(EngineState.downloading);
       final modelPath = await manager.ensureModel();
       await sub.cancel();
       sub = null;
 
-      _state = EngineState.loading;
+      _setState(EngineState.loading);
       final ok = await (_injectedCreateModel ?? _impl.loadModel)(modelPath);
       if (ok) {
         _createModelFailures = 0;
         _lastError = null;
-        _state = EngineState.ready;
+        _setState(EngineState.ready);
         return true;
       }
 
@@ -434,11 +457,11 @@ class SpeechEngine implements Transcriber {
       } else {
         _lastError = '模型加载失败，请重试';
       }
-      _state = EngineState.failed;
+      _setState(EngineState.failed);
       return false;
     } catch (e) {
       _lastError = e is ModelDownloadException ? e.message : '$e';
-      _state = EngineState.failed;
+      _setState(EngineState.failed);
       return false;
     } finally {
       await sub?.cancel();

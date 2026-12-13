@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
@@ -15,6 +16,7 @@ import '../ui/feedback.dart';
 import '../ui/machine_unsure_card.dart';
 import '../ui/motion.dart';
 import '../ui/permission_preprompt.dart';
+import '../services/vosk_engine.dart' show EngineState;
 import 'l4_step.dart' show machineUncertain;
 
 /// ④ 定向替换：在目标句中把当前词块换成同类搭档，开口说出新句。
@@ -64,9 +66,11 @@ class _SubstituteStepState extends State<SubstituteStep> {
   bool _selfPassed = false; // 由用户确认通过（不是机器判过），文案必须如实区分
   int _accuracy = 0;
   Timer? _playTimer;
+  ValueListenable<EngineState>? _engineState;
 
   TtsService get _tts => Provider.of<TtsService>(context, listen: false);
-  ProgressService get _p => Provider.of<ProgressService>(context, listen: false);
+  ProgressService get _p =>
+      Provider.of<ProgressService>(context, listen: false);
 
   @override
   void initState() {
@@ -94,10 +98,29 @@ class _SubstituteStepState extends State<SubstituteStep> {
       CrashLog.write('Substitute.perm: $e', st);
       if (mounted) setState(() => _permBlocked = true);
     });
+    _engineState = _speech.engine?.stateListenable;
+    _engineState?.addListener(_onEngineState);
+  }
+
+  void _onEngineState() {
+    final st = _engineState?.value;
+    if (!mounted) return;
+    if (st == EngineState.ready && !_ready) {
+      setState(() {
+        _ready = true;
+        _showSelfEval = false;
+      });
+    } else if (st == EngineState.failed && _ready) {
+      setState(() {
+        _ready = false;
+        _showSelfEval = true;
+      });
+    }
   }
 
   @override
   void dispose() {
+    _engineState?.removeListener(_onEngineState);
     _playTimer?.cancel();
     _silence?.detach();
     if (_listening) _rec.stop();
@@ -158,7 +181,12 @@ class _SubstituteStepState extends State<SubstituteStep> {
     if (path != null) _recPath = path;
     final usePath = path ?? _recPath;
     if (usePath == null) {
-      if (mounted) setState(() { _thinking = false; _showSelfEval = true; });
+      if (mounted) {
+        setState(() {
+          _thinking = false;
+          _showSelfEval = true;
+        });
+      }
       return;
     }
     // 至少留 0.4s 录音，避免点按即停的无效样本。
@@ -175,8 +203,8 @@ class _SubstituteStepState extends State<SubstituteStep> {
       text = r.text;
       confs = r.wordConfidences;
     } else if (_p.azureKey != null && _p.azureRegion != null) {
-      text = await _speech.transcribeAzure(
-          usePath, _p.azureKey!, _p.azureRegion!);
+      text =
+          await _speech.transcribeAzure(usePath, _p.azureKey!, _p.azureRegion!);
     }
     if (!mounted) return;
     var g = guardAsr(
@@ -293,8 +321,7 @@ class _SubstituteStepState extends State<SubstituteStep> {
       {bool strike = false}) {
     final idx = text.toLowerCase().indexOf(phrase.toLowerCase());
     if (idx < 0) {
-      return Text(text,
-          style: TextStyle(color: kText, fontSize: 19));
+      return Text(text, style: TextStyle(color: kText, fontSize: 19));
     }
     return RichText(
       textAlign: TextAlign.center,
@@ -333,16 +360,14 @@ class _SubstituteStepState extends State<SubstituteStep> {
         : (av.kind == AsrVerdictKind.notUsed
             ? substitutionHint(v!, _plan)
             : av.text);
-    final hintColor =
-        av?.kind == AsrVerdictKind.pass ? kUnlocked : kPrimary;
+    final hintColor = av?.kind == AsrVerdictKind.pass ? kUnlocked : kPrimary;
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: Text(
-                widget.review ? '复习 · 定向替换' : '第 5/6 步 · 定向替换',
+            child: Text(widget.review ? '复习 · 定向替换' : '第 5/6 步 · 定向替换',
                 style: TextStyle(
                     color: kPrimary,
                     fontSize: 14,
@@ -359,13 +384,11 @@ class _SubstituteStepState extends State<SubstituteStep> {
             ),
             child: Column(
               children: [
-                _highlighted(
-                    _plan.baseSentence, _plan.chunkText, kTextFaint,
+                _highlighted(_plan.baseSentence, _plan.chunkText, kTextFaint,
                     strike: true),
                 if (!_plan.isFallback) ...[
                   const SizedBox(height: 8),
-                  Icon(Icons.arrow_downward,
-                      color: kPrimary, size: 16),
+                  Icon(Icons.arrow_downward, color: kPrimary, size: 16),
                   const SizedBox(height: 8),
                   _highlighted(
                       _plan.replacedSentence, _plan.replacement, kPrimary),
@@ -387,8 +410,7 @@ class _SubstituteStepState extends State<SubstituteStep> {
                   selectedColor: kPrimary,
                   backgroundColor: kCard,
                   labelStyle: TextStyle(
-                      color: on ? kOnPrimary : kTextSecondary,
-                      fontSize: 13),
+                      color: on ? kOnPrimary : kTextSecondary, fontSize: 13),
                   onSelected: (_) => setState(() {
                     _plan = _plan.withReplacement(o);
                     _verdict = null;
@@ -419,15 +441,15 @@ class _SubstituteStepState extends State<SubstituteStep> {
                     _rec.play(_recPath!);
                     setState(() => _playing = true);
                     _playTimer?.cancel();
-                    _playTimer = Timer(const Duration(seconds: 8),
-                        () { if (mounted) setState(() => _playing = false); });
+                    _playTimer = Timer(const Duration(seconds: 8), () {
+                      if (mounted) setState(() => _playing = false);
+                    });
                   }
                 },
                 icon: Icon(_playing ? Icons.stop : Icons.replay,
                     color: kPrimary, size: 18),
                 label: Text(_playing ? '停止回放' : '回放我的',
-                    style:
-                        TextStyle(color: kPrimary, fontSize: 13)),
+                    style: TextStyle(color: kPrimary, fontSize: 13)),
               ),
             ],
           ),
@@ -455,18 +477,16 @@ class _SubstituteStepState extends State<SubstituteStep> {
                   Text('你说：$_transcript',
                       key: const Key('substituteAsrRaw'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: kTextSecondary, fontSize: 13)),
+                      style: TextStyle(color: kTextSecondary, fontSize: 13)),
                 ],
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: kPrimary),
+                    style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
                     onPressed: _confirmPass,
-                    child: Text('完成替换 · 下一步',
-                        style: TextStyle(color: kOnPrimary)),
+                    child:
+                        Text('完成替换 · 下一步', style: TextStyle(color: kOnPrimary)),
                   ),
                 ),
               ],
@@ -483,8 +503,7 @@ class _SubstituteStepState extends State<SubstituteStep> {
           else if (_listening)
             Column(
               children: [
-                Text('正在录音 · 说完点停止',
-                    style: TextStyle(color: kPrimary)),
+                Text('正在录音 · 说完点停止', style: TextStyle(color: kPrimary)),
                 const SizedBox(height: 10),
                 GestureDetector(
                   onTap: _stop,
@@ -521,8 +540,8 @@ class _SubstituteStepState extends State<SubstituteStep> {
                         ),
                         child: Text('你说：$_transcript',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                                color: kTextSecondary, fontSize: 13)),
+                            style:
+                                TextStyle(color: kTextSecondary, fontSize: 13)),
                       ),
                     if (hint != null)
                       Text(hint,
@@ -552,13 +571,14 @@ class _SubstituteStepState extends State<SubstituteStep> {
                         ),
                         onPressed: _ready ? _start : null,
                         icon: Icon(Icons.mic, color: kOnPrimary, size: 20),
-                        label: Text('开口说这句',
-                            style: TextStyle(color: kOnPrimary)),
+                        label:
+                            Text('开口说这句', style: TextStyle(color: kOnPrimary)),
                       ),
                     if (!_ready)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text('识别引擎准备中…',
+                        child: Text('识别引擎准备中…可先跟读自评，或直接跳过',
+                            textAlign: TextAlign.center,
                             style: TextStyle(color: kTextFaint, fontSize: 12)),
                       ),
                     // 卡片已在上面给了一级出口时不再重复摊一条同义小字按钮。
@@ -573,8 +593,7 @@ class _SubstituteStepState extends State<SubstituteStep> {
                     ],
                     TextButton(
                       onPressed: widget.onSkip,
-                      child: Text(
-                          widget.review ? '先跳过这块，明天再来' : '跳过这一步',
+                      child: Text(widget.review ? '先跳过这块，明天再来' : '跳过这一步',
                           style: TextStyle(color: kTextFaint)),
                     ),
                   ],

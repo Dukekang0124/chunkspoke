@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
@@ -9,7 +10,7 @@ import '../services/crash_log.dart';
 import '../services/loaders.dart';
 import '../services/recording.dart';
 import '../services/speech.dart';
-import '../services/vosk_engine.dart' show VoskResult;
+import '../services/vosk_engine.dart' show EngineState, VoskResult;
 import '../services/state_machine.dart';
 import '../services/speech_judge.dart';
 import '../ui/theme.dart';
@@ -57,6 +58,7 @@ class L4Step extends StatefulWidget {
   final String targetText;
   final VoidCallback onPass;
   final VoidCallback onSkip;
+
   /// 是否落盘掌握事件：句子闯关模式下传 false（仅推进，不影响词块掌握）。
   final bool persist;
 
@@ -123,7 +125,12 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
   bool _showAnswer = false; // 3 次未过/主动看答案 → 展示正确答案并给跳过入口
   bool _passPending = false; // 已命中，等待“下一句”或自动推进
   bool _selfAssess = false;
+  /// 从「模型未就绪」进入的自评：固定为看文本自评，模型恰好就绪也不中途换成录音模式。
+  bool _selfAssessNoRec = false;
   bool _engineFailed = false; // Vosk 加载失败（无 Azure）→ 明确报错
+  bool _ttsMissing = false; // 朗读不可用：明确告知并给文本替代，不静默
+  /// 模型后台下载完成后自动启用（仅真实引擎有可订阅状态）。
+  ValueListenable<EngineState>? _engineState;
   // 跟读软着陆：首次识别失败后出现，不评分、自己对比，不计掌握。
   bool _followAlong = false;
   bool _followListening = false;
@@ -158,7 +165,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
   /// §30.3-9：只喂「靠近一点说」提示的舒适线，不参与端点判定与识别打分。
   static const double _comfortLevel = 0.15;
 
-  ProgressService get _p => Provider.of<ProgressService>(context, listen: false);
+  ProgressService get _p =>
+      Provider.of<ProgressService>(context, listen: false);
   TtsService get _tts => Provider.of<TtsService>(context, listen: false);
 
   /// B5：生产路径不传词表（全模型）；这里的短语只服务 E2E 脚本化识别。
@@ -217,7 +225,28 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
         });
       }
     });
-    Provider.of<TtsService>(context, listen: false).speak(widget.targetText);
+    final tts = Provider.of<TtsService>(context, listen: false);
+    _ttsMissing = !tts.available;
+    // 只订阅真实离线引擎：模型在后台下载完成后，本屏自动切回语音识别。
+    _engineState = _speech.engine?.stateListenable;
+    _engineState?.addListener(_onEngineState);
+    tts.speak(widget.targetText);
+  }
+
+  void _onEngineState() {
+    final st = _engineState?.value;
+    if (!mounted) return;
+    if (st == EngineState.ready && !_ready) {
+      setState(() {
+        _ready = true;
+        _engineFailed = false;
+      });
+    } else if (st == EngineState.failed && (_ready || !_engineFailed)) {
+      setState(() {
+        _ready = false;
+        _engineFailed = true;
+      });
+    }
   }
 
   /// 目标句切换时清空上一句的识别结果/尝试次数/答案态。
@@ -254,6 +283,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     _showAnswer = false;
     _passPending = false;
     _selfAssess = false;
+    _selfAssessNoRec = false;
     _followAlong = false;
     _followListening = false;
     _followPlaying = false;
@@ -276,8 +306,18 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     });
   }
 
+  /// 朗读不可用时用户可手动复检：恢复后立刻补读目标句。
+  Future<void> _retryTts() async {
+    final tts = Provider.of<TtsService>(context, listen: false);
+    await tts.recheck();
+    if (!mounted) return;
+    setState(() => _ttsMissing = !tts.available);
+    if (tts.available) tts.speak(widget.targetText);
+  }
+
   @override
   void dispose() {
+    _engineState?.removeListener(_onEngineState);
     _silence?.detach();
     _levelSub?.cancel();
     _playTimer?.cancel();
@@ -362,10 +402,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               return OutlinedButton(
                 onPressed: _speakBlocked
                     ? null
-                    : () => speakOrHint(
-                        context,
-                        Provider.of<TtsService>(context, listen: false),
-                        w),
+                    : () => speakOrHint(context,
+                        Provider.of<TtsService>(context, listen: false), w),
                 child: Text(w, style: TextStyle(color: kPrimary)),
               );
             }).toList(),
@@ -395,8 +433,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               ),
               OutlinedButton(
                 onPressed: _exitFollow,
-                child: Text('还是想被识别',
-                    style: TextStyle(color: kTextSecondary)),
+                child: Text('还是想被识别', style: TextStyle(color: kTextSecondary)),
               ),
             ],
           ),
@@ -519,8 +556,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
       return;
     }
     if (usePath != null && _hasAzure) {
-      final text = await _speech.transcribeAzure(
-          usePath, _p.azureKey!, _p.azureRegion!);
+      final text =
+          await _speech.transcribeAzure(usePath, _p.azureKey!, _p.azureRegion!);
       final dur = await _speech.durationSec(usePath);
       if (!mounted) return;
       // Azure 无 Vosk 置信度 → confidence=null，判定走文本相似度（不当作 0 拒判）。
@@ -532,8 +569,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
 
   /// 用 judgeSpeech 三层漏斗判定（规范化 → 完全匹配快速通道 → 模糊层），
   /// 并叠加 B5 守门：只有「文本命中 + 置信度达标 + 非垃圾」才允许绿灯。
-  Future<void> _finishWith(
-      String text, double? confidence, double durationSec,
+  Future<void> _finishWith(String text, double? confidence, double durationSec,
       {List<double>? wordConfs, bool fromCloud = false}) async {
     var source = fromCloud ? AsrSource.azure : _speech.lastOpenSource;
     final targetTokens = tokenizeSpeech(widget.targetText);
@@ -557,13 +593,13 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
       // ASR-214 F4：词表并进本级其他句/块。旧实现只喂了词块两个词，实测受限解码
       // 产出 `main course course main` 这种重复串；clip 300/400 ms 时喂整句更好。
       // ASR-214 F5：二过也在 3 s 预算内（ASR-213 只包了一过，二过仍可能干等）。
-      final retry = await withinBudget<VoskResult>(() =>
-          _speech.recognizeWithTargetGrammarRetry(
-            wavPath: _recPath!,
-            targetSentence: widget.targetText,
-            firstText: text,
-            extraPhrases: _phrases,
-          ));
+      final retry = await withinBudget<VoskResult>(
+          () => _speech.recognizeWithTargetGrammarRetry(
+                wavPath: _recPath!,
+                targetSentence: widget.targetText,
+                firstText: text,
+                extraPhrases: _phrases,
+              ));
       if (retry != null) {
         final g2 = guardAsr(
           raw: retry.text,
@@ -592,15 +628,15 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
       if (mounted) {
         setState(() => _thinkingText = '正在用更精准的方式再听一遍…');
       }
-      final fb = await withinBudget<AsrRetryResult>(() =>
-          _speech.retryOpenWithFallback(
-            wavPath: _recPath!,
-            target: widget.targetText,
-            keywords: asrKeywords(widget.targetText),
-            skipEnhanced: source == AsrSource.enhanced,
-            azureKey: _p.azureKey,
-            azureRegion: _p.azureRegion,
-          ));
+      final fb = await withinBudget<AsrRetryResult>(
+          () => _speech.retryOpenWithFallback(
+                wavPath: _recPath!,
+                target: widget.targetText,
+                keywords: asrKeywords(widget.targetText),
+                skipEnhanced: source == AsrSource.enhanced,
+                azureKey: _p.azureKey,
+                azureRegion: _p.azureRegion,
+              ));
       if (mounted) setState(() => _thinkingText = '识别中…');
       if (fb != null) {
         final g3 = guardAsr(
@@ -752,6 +788,15 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     setState(() {
       _thinking = false;
       _selfAssess = true;
+      _selfAssessNoRec = false;
+    });
+  }
+
+  /// 模型未就绪时的自评入口：固定看文本自评，不依赖录音。
+  void _startSelfEvalNoRec() {
+    setState(() {
+      _selfAssess = true;
+      _selfAssessNoRec = true;
     });
   }
 
@@ -845,8 +890,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: kCard,
-        title: Text('改转写 / 打字作答',
-            style: TextStyle(color: kText, fontSize: 17)),
+        title: Text('改转写 / 打字作答', style: TextStyle(color: kText, fontSize: 17)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -926,8 +970,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     final noSpeech = _transcript.trim().isEmpty && !_edited;
     final words =
         judge != null ? judge.targetWords : widget.targetText.split(' ');
-    final matched =
-        noSpeech ? null : judge?.targetMatched;
+    final matched = noSpeech ? null : judge?.targetMatched;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -972,7 +1015,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: kPrimary.withValues(alpha: _listening ? 0.45 : 0.0),
+                        color:
+                            kPrimary.withValues(alpha: _listening ? 0.45 : 0.0),
                         width: 3,
                       ),
                     ),
@@ -1036,7 +1080,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                           });
                         });
                       },
-                child: Text(_perm == MicPerm.permanentlyDenied ? '去设置' : '允许麦克风',
+                child: Text(
+                    _perm == MicPerm.permanentlyDenied ? '去设置' : '允许麦克风',
                     style: TextStyle(color: kText)),
               ),
             ),
@@ -1045,6 +1090,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
       );
 
   Widget _engineFailedCard() => Container(
+        key: const Key('l4EngineFailedCard'),
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: kCard,
@@ -1055,21 +1101,44 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
           children: [
             Icon(Icons.error_outline, color: kPrimary, size: 36),
             const SizedBox(height: 8),
-            Text('识别引擎初始化失败',
-                style: TextStyle(color: kText, fontSize: 18)),
+            Text('离线识别引擎暂时不可用', style: TextStyle(color: kText, fontSize: 18)),
             const SizedBox(height: 6),
-            Text('重启应用或反馈给我们',
+            Text(
+                '不影响学习：可以打字作答，或跟着读一遍自评（不计发音分）。'
+                '连网后会自动重试。',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: kTextSecondary, fontSize: 14)),
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
-                onPressed: _loadEngine,
-                child: Text('重试加载引擎',
-                    style: TextStyle(color: kOnPrimary)),
+              child: FilledButton.tonal(
+                onPressed: _judgeEdited,
+                child: Text('打字作答（不计发音分）', style: TextStyle(color: kOnPrimary)),
               ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _startSelfEvalNoRec,
+                    child: Text('跟着读，自评', style: TextStyle(color: kPrimary)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _emitSkip,
+                    child:
+                        Text('跳过本句', style: TextStyle(color: kTextSecondary)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: _loadEngine,
+              child: Text('重试加载引擎', style: TextStyle(color: kTextMuted)),
             ),
           ],
         ),
@@ -1079,7 +1148,8 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
   Widget _answerCard() => Column(
         children: [
           Text('正确答案 · 可听一遍',
-              style: TextStyle(color: kTextSecondary), textAlign: TextAlign.center),
+              style: TextStyle(color: kTextSecondary),
+              textAlign: TextAlign.center),
           const SizedBox(height: 8),
           _targetSentence(),
           TextButton(
@@ -1102,16 +1172,14 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: kUnlocked),
                   onPressed: _ready ? _start : null,
-                  child: Text('再试一次',
-                      style: TextStyle(color: kText)),
+                  child: Text('再试一次', style: TextStyle(color: kText)),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton(
                   onPressed: _emitSkip,
-                  child: Text('跳过本句',
-                      style: TextStyle(color: kTextSecondary)),
+                  child: Text('跳过本句', style: TextStyle(color: kTextSecondary)),
                 ),
               ),
             ],
@@ -1119,50 +1187,143 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
         ],
       );
 
-  Widget _selfAssessCard() => Column(
+  /// 模型仍在后台下载/加载：不拿转圈挡路，先给三条能走完的路。
+  Widget _enginePendingCard() => Container(
+        key: const Key('l4EnginePendingCard'),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: kCard,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: kBorderStrong),
+        ),
+        child: Column(
+          children: [
+            CircularProgressIndicator(color: kPrimary),
+            const SizedBox(height: 10),
+            Text('离线识别模型正在后台准备', style: TextStyle(color: kText, fontSize: 16)),
+            const SizedBox(height: 6),
+            Text(
+                '不影响继续：可以先打字作答，或跟着读一遍自评。'
+                '模型就绪后会自动启用语音识别。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kTextSecondary, fontSize: 13)),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonal(
+                onPressed: _judgeEdited,
+                child: Text('打字作答（不计发音分）', style: TextStyle(color: kOnPrimary)),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _startSelfEvalNoRec,
+                    child: Text('跟着读，自评', style: TextStyle(color: kPrimary)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _emitSkip,
+                    child:
+                        Text('跳过本句', style: TextStyle(color: kTextSecondary)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+  Widget _selfAssessCard() {
+    // 引擎未就绪时无法录音回放：改成「看文本读一遍 + 自评」，
+    // 保证模型缺失也能走完，不出现只有转圈没有出口的屏。
+    final noRec = _selfAssessNoRec;
+    if (noRec) {
+      return Column(
+        key: const Key('l4SelfEvalNoRec'),
         children: [
-          Text('离线 / 无 Key：录下来听听自己说得怎样',
-              style: TextStyle(color: kTextSecondary), textAlign: TextAlign.center),
-          const SizedBox(height: 10),
-          TextButton(
-            onPressed: _speakBlocked
-                ? null
-                : () => speakOrHint(
-                    context,
-                    Provider.of<TtsService>(context, listen: false),
-                    widget.targetText),
-            child: Text('🔊 揭目标句', style: TextStyle(color: kPrimary)),
-          ),
+          Text('识别/录音暂不可用：看文本读一遍，自己确认',
+              style: TextStyle(color: kTextSecondary),
+              textAlign: TextAlign.center),
           const SizedBox(height: 6),
+          Text('不计发音分，也不影响六步流程继续。',
+              style: TextStyle(color: kTextMuted, fontSize: 12),
+              textAlign: TextAlign.center),
+          if (!_ttsMissing)
+            TextButton(
+              onPressed: () => speakOrHint(
+                  context,
+                  Provider.of<TtsService>(context, listen: false),
+                  widget.targetText),
+              child: Text('🔊 听标准发音', style: TextStyle(color: kPrimary)),
+            ),
+          const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: OutlinedButton(
-              onPressed: _recPath == null ? null : _toggleReplay,
-              child: Text(_playing ? '停止回放' : '回放我的录音',
-                  style: TextStyle(color: kPrimary)),
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kUnlocked),
+              onPressed: () => _selfConfirm(true),
+              child: Text('我读了一遍（不计发音分）', style: TextStyle(color: kText)),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kUnlocked),
-                  onPressed: _recPath == null ? null : () => _selfConfirm(true),
-                  child: Text('我说对了', style: TextStyle(color: kText))),
-              OutlinedButton(
-                  onPressed: () => _selfConfirm(false),
-                  child: Text('没说对', style: TextStyle(color: kTextSecondary))),
-            ],
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: _emitSkip,
+            child: Text('还没读，跳过本句', style: TextStyle(color: kTextFaint)),
           ),
-          if (_recPath == null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('请先录音，再确认“我说对了”',
-                  style: TextStyle(color: kTextFaint, fontSize: 12)),
-            ),
         ],
       );
+    }
+    return Column(
+      children: [
+        Text('离线 / 无 Key：录下来听听自己说得怎样',
+            style: TextStyle(color: kTextSecondary),
+            textAlign: TextAlign.center),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: _speakBlocked
+              ? null
+              : () => speakOrHint(
+                  context,
+                  Provider.of<TtsService>(context, listen: false),
+                  widget.targetText),
+          child: Text('🔊 揭目标句', style: TextStyle(color: kPrimary)),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: _recPath == null ? null : _toggleReplay,
+            child: Text(_playing ? '停止回放' : '回放我的录音',
+                style: TextStyle(color: kPrimary)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: kUnlocked),
+                onPressed: _recPath == null ? null : () => _selfConfirm(true),
+                child: Text('我说对了', style: TextStyle(color: kText))),
+            OutlinedButton(
+                onPressed: () => _selfConfirm(false),
+                child: Text('没说对', style: TextStyle(color: kTextSecondary))),
+          ],
+        ),
+        if (_recPath == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('请先录音，再确认“我说对了”',
+                style: TextStyle(color: kTextFaint, fontSize: 12)),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1188,16 +1349,24 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                 ? Text(widget.chunk.meaningCN,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                        color: kPrimary, fontSize: 18, fontWeight: FontWeight.w600))
+                        color: kPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600))
                 : (hasCn
                     ? CnText(
                         widget.targetText,
                         widget.chunk.meaningCN,
-                        style: TextStyle(color: kText, fontSize: 18, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                            color: kText,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600),
                       )
                     : Text(widget.targetText,
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: kText, fontSize: 18, fontWeight: FontWeight.w600))),
+                        style: TextStyle(
+                            color: kText,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600))),
           ),
           if (hasCn)
             Row(
@@ -1213,6 +1382,26 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
           const SizedBox(height: 8),
           Text(_reverse && hasCn ? '看中文，说出英文' : '开口说出来',
               style: TextStyle(color: kTextSecondary)),
+          if (_ttsMissing)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.volume_off, color: kTextMuted, size: 16),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text('朗读不可用：看文本跟读即可，识别/打字仍可完成',
+                        style: TextStyle(color: kTextMuted, fontSize: 12)),
+                  ),
+                  TextButton(
+                    onPressed: _retryTts,
+                    child: Text('重试',
+                        style: TextStyle(color: kPrimary, fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 10),
           if (_judge != null && !_selfAssess) _targetSentence(),
           // ASR-229 D4 装机腿抓到的坑：失败屏内容最多（判定说明 + 低置信卡片 +
@@ -1222,12 +1411,12 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
           if (_failureScreen) const SizedBox(height: 10) else const Spacer(),
           if (_permBlocked)
             _permCard()
+          else if (_selfAssess)
+            _selfAssessCard()
           else if (_engineFailed)
             _engineFailedCard()
           else if (_showAnswer)
             _answerCard()
-          else if (_selfAssess)
-            _selfAssessCard()
           else if (_followAlong)
             _followAlongCard()
           else if (_thinking)
@@ -1240,8 +1429,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                 // ASR-213 P0-1：等待期间必须能退出，否则用户只能杀进程。
                 TextButton(
                   onPressed: _cancelThinking,
-                  child: Text('等太久了？取消重说',
-                      style: TextStyle(color: kTextFaint)),
+                  child: Text('等太久了？取消重说', style: TextStyle(color: kTextFaint)),
                 ),
               ],
             )
@@ -1271,145 +1459,142 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
             Expanded(
               child: SingleChildScrollView(
                 child: Column(
-              children: [
-                Text(
-                  _transcript.trim().isEmpty && !_edited
-                      ? '没听到声音 · 不是你说错了'
-                      : (_softBand
-                          ? '差一点，再录一遍不扣分'
-                          : ((_guard != null && !_guard!.ok)
-                              ? '⚠ 没听清，再说一遍'
-                              : (_judge!.reason == 'empty' ||
-                                      _judge!.reason == 'lowConf' ||
-                                      _judge!.reason == 'tooShort'
-                                  ? '没有听清，请再说一遍'
-                                  : '再试一次（错词已标红）'))),
-                  style: TextStyle(color: kPrimary)),
-                const SizedBox(height: 6),
-                if (_transcript.trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(
-                        "${_edited ? '你写' : '你说'}：'$_transcript'${_srcLabel(_asrSrc)}",
-                        key: const Key('l4AsrRaw'),
-                        style: TextStyle(
-                            color: kTextSecondary, fontSize: 13)),
-                  ),
-                if (_transcript.trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                        _edited
-                            ? '按文本判定 · 未验证发音（不计分）'
-                            : '相似度：${(_judge!.similarity * 100).round()}%（词级匹配）',
-                        style: TextStyle(
-                            color: kTextMuted, fontSize: 12)),
-                  ),
-                Text(
-                  _edited
-                      ? '手打的文本按文本比对，不算一次开口尝试'
-                      : (_levelActive
-                          ? '离麦克风近一点，语速自然'
-                          : '麦克风可能被占用或未授权，去设置检查'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: kTextMuted, fontSize: 13),
-                ),
-                const SizedBox(height: 10),
-                // ASR-229 D4 件 4：机器侧不确定 → 承认它，并把自证出口放到一级。
-                if (_machineUnsure) _lowConfidenceCard(),
-                Row(
                   children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
-                        onPressed: _ready ? _start : null,
-                        child: Text('再试一次',
-                            style: TextStyle(color: kOnPrimary)),
+                    Text(
+                        _transcript.trim().isEmpty && !_edited
+                            ? '没听到声音 · 不是你说错了'
+                            : (_softBand
+                                ? '差一点，再录一遍不扣分'
+                                : ((_guard != null && !_guard!.ok)
+                                    ? '⚠ 没听清，再说一遍'
+                                    : (_judge!.reason == 'empty' ||
+                                            _judge!.reason == 'lowConf' ||
+                                            _judge!.reason == 'tooShort'
+                                        ? '没有听清，请再说一遍'
+                                        : '再试一次（错词已标红）'))),
+                        style: TextStyle(color: kPrimary)),
+                    const SizedBox(height: 6),
+                    if (_transcript.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                            "${_edited ? '你写' : '你说'}：'$_transcript'${_srcLabel(_asrSrc)}",
+                            key: const Key('l4AsrRaw'),
+                            style:
+                                TextStyle(color: kTextSecondary, fontSize: 13)),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _openAnswer,
-                        child: Text('看答案',
-                            style: TextStyle(color: kText)),
+                    if (_transcript.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                            _edited
+                                ? '按文本判定 · 未验证发音（不计分）'
+                                : '相似度：${(_judge!.similarity * 100).round()}%（词级匹配）',
+                            style: TextStyle(color: kTextMuted, fontSize: 12)),
                       ),
+                    Text(
+                      _edited
+                          ? '手打的文本按文本比对，不算一次开口尝试'
+                          : (_levelActive
+                              ? '离麦克风近一点，语速自然'
+                              : '麦克风可能被占用或未授权，去设置检查'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kTextMuted, fontSize: 13),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _emitSkip,
-                        child: Text('跳过',
-                            style: TextStyle(color: kTextSecondary)),
+                    const SizedBox(height: 10),
+                    // ASR-229 D4 件 4：机器侧不确定 → 承认它，并把自证出口放到一级。
+                    if (_machineUnsure) _lowConfidenceCard(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: kPrimary),
+                            onPressed: _ready ? _start : null,
+                            child: Text('再试一次',
+                                style: TextStyle(color: kOnPrimary)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _openAnswer,
+                            child: Text('看答案', style: TextStyle(color: kText)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _emitSkip,
+                            child: Text('跳过',
+                                style: TextStyle(color: kTextSecondary)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // ASR-216：连续两次没被听清 → 明说不是用户的问题，并把打字出口
+                    // 提成一级按钮（1.8.4 的折叠把它藏在了最需要它的那一屏）。
+                    ...[
+                      Text(shouldOfferTypingFirst(_voiceFails)
+                          ? '这台机器两次没听清你——这不是你的问题。'
+                          : '说不清也没关系：直接把句子打出来，照样算过。',
+                          style: TextStyle(color: kTextSecondary, fontSize: 12),
+                          textAlign: TextAlign.center),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonal(
+                          onPressed: _judgeEdited,
+                          child: Text('打字作答（不计发音分）',
+                              style: TextStyle(color: kOnPrimary)),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                // ASR-216：连续两次没被听清 → 明说不是用户的问题，并把打字出口
-                // 提成一级按钮（1.8.4 的折叠把它藏在了最需要它的那一屏）。
-                ...[
-                  Text(shouldOfferTypingFirst(_voiceFails)
-                      ? '这台机器两次没听清你——这不是你的问题。'
-                      : '说不清也没关系：直接把句子打出来，照样算过。',
-                      style: TextStyle(color: kTextSecondary, fontSize: 12),
-                      textAlign: TextAlign.center),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.tonal(
-                      onPressed: _judgeEdited,
-                      child: Text('打字作答（不计发音分）',
-                          style: TextStyle(color: kOnPrimary)),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                ],
-                // ASR-213 P1-3：失败屏原本同屏堆 6 个出口（跳过按钮 + 先跳过这一步
-                // 文字链重复；看答案 / 跟读不评分 / 打字作答语义重叠）。收成
-                // 「1 主 2 次 + 更多选择」，次要出口折叠，减少新人选择瘫痪。
-                // ASR-216 起：撞过两次的人默认展开，不再要求他先发现「更多选择」。
-                TextButton(
-                  onPressed: () => setState(() => _moreExits = !_moreExits),
-                  child: Text(_moreExits ? '收起更多选择 ⌃' : '更多选择 ⌄',
-                      style: TextStyle(color: kTextFaint)),
-                ),
-                if (_moreExits) ...[
-                  if (!_levelActive)
+                      const SizedBox(height: 2),
+                    ],
+                    // ASR-213 P1-3：失败屏原本同屏堆 6 个出口（跳过按钮 + 先跳过这一步
+                    // 文字链重复；看答案 / 跟读不评分 / 打字作答语义重叠）。收成
+                    // 「1 主 2 次 + 更多选择」，次要出口折叠，减少新人选择瘫痪。
+                    // ASR-216 起：撞过两次的人默认展开，不再要求他先发现「更多选择」。
                     TextButton(
-                      onPressed: () => _rec.openSettings(),
-                      child: Text('去设置检查麦克风权限',
+                      onPressed: () => setState(() => _moreExits = !_moreExits),
+                      child: Text(_moreExits ? '收起更多选择 ⌃' : '更多选择 ⌄',
                           style: TextStyle(color: kTextFaint)),
                     ),
-                  if (!_followAlong)
-                    TextButton(
-                      onPressed: () => setState(() => _followAlong = true),
-                      child: Text('先跟着读，不评分也可以 →',
-                          style: TextStyle(color: kPrimary)),
-                    ),
-                  TextButton(
-                    onPressed: _judgeEdited,
-                    child: Text('改转写 / 打字作答（不计发音分）',
-                        style: TextStyle(color: kTextMuted)),
-                  ),
-                ],
-              ],
-            ),
+                    if (_moreExits) ...[
+                      if (!_levelActive)
+                        TextButton(
+                          onPressed: () => _rec.openSettings(),
+                          child: Text('去设置检查麦克风权限',
+                              style: TextStyle(color: kTextFaint)),
+                        ),
+                      if (!_followAlong)
+                        TextButton(
+                          onPressed: () => setState(() => _followAlong = true),
+                          child: Text('先跟着读，不评分也可以 →',
+                              style: TextStyle(color: kPrimary)),
+                        ),
+                      TextButton(
+                        onPressed: _judgeEdited,
+                        child: Text('改转写 / 打字作答（不计发音分）',
+                            style: TextStyle(color: kTextMuted)),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             )
           else if (_judge != null && _passed)
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('✓ 命中！',
-                    style: TextStyle(color: kUnlocked, fontSize: 20)),
+                Text('✓ 命中！', style: TextStyle(color: kUnlocked, fontSize: 20)),
                 if (_transcript.trim().isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
                         "${_edited ? '你写' : '你说'}：'$_transcript'${_srcLabel(_asrSrc)}",
                         key: const Key('l4AsrRaw'),
-                        style: TextStyle(
-                            color: kTextSecondary, fontSize: 13)),
+                        style: TextStyle(color: kTextSecondary, fontSize: 13)),
                   ),
                 if (_transcript.trim().isNotEmpty)
                   Padding(
@@ -1418,8 +1603,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
                         _edited
                             ? '按文本通过 · 未验证发音（不计分）'
                             : '相似度：${(_judge!.similarity * 100).round()}%（词级匹配）',
-                        style: TextStyle(
-                            color: kTextMuted, fontSize: 12)),
+                        style: TextStyle(color: kTextMuted, fontSize: 12)),
                   ),
                 if (_judge?.deviationHint != null)
                   Padding(
@@ -1445,13 +1629,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               ],
             )
           else if (waiting)
-            Column(
-              children: [
-                CircularProgressIndicator(color: kPrimary),
-                const SizedBox(height: 10),
-                Text('引擎准备中…', style: TextStyle(color: kTextMuted)),
-              ],
-            )
+            _enginePendingCard()
           else
             Column(
               children: [
@@ -1475,8 +1653,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               _recPath != null)
             TextButton(
               onPressed: _emitSkip,
-              child: Text(widget.skipHint,
-                  style: TextStyle(color: kTextFaint)),
+              child: Text(widget.skipHint, style: TextStyle(color: kTextFaint)),
             ),
           const SizedBox(height: 16),
         ],
