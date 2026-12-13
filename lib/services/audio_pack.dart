@@ -8,7 +8,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -160,11 +160,14 @@ class AudioPackInstaller {
           manifestUrl: manifestUrl,
           requested: enabled ?? true,
           env: AppEnvConfig.env,
+          viaTestSeam: false,
           timeout: timeout,
         );
 
   /// 仅测试：显式指定环境判据以覆盖 dev/prod 矩阵。
-  /// 生产代码不应使用；默认构造没有 env 参数，故这不是生产安全入口。
+  /// `@visibleForTesting` 只是静态提示，不是安全边界；真正的边界是
+  /// 私有构造体中的 [kReleaseMode] 硬拒（Release 构建调用即抛错）+
+  /// Gradle 拒绝 prod release 注入 `APP_ENV=dev` + CI 静态断言测试。
   @visibleForTesting
   AudioPackInstaller.forEnv({
     http.Client? client,
@@ -179,6 +182,7 @@ class AudioPackInstaller {
           manifestUrl: manifestUrl,
           requested: enabled ?? true,
           env: env,
+          viaTestSeam: true,
           timeout: timeout,
         );
 
@@ -188,12 +192,20 @@ class AudioPackInstaller {
     String? manifestUrl,
     required bool requested,
     required AppEnv env,
+    required bool viaTestSeam,
     required this.timeout,
   })  : _client = client,
         _packDir = packDir ?? _defaultPackDir,
         _manifestUrl = manifestUrl,
         _env = env,
-        _enabled = resolveAudioPackEnabled(env: env, requested: requested);
+        _enabled = resolveAudioPackEnabled(env: env, requested: requested) {
+    // R-1 运行时边界：测试注入构造在 Release 产物中不可达。
+    // kReleaseMode 是编译期常量，AOT 不会把这段优化掉；
+    // flutter test（kReleaseMode=false）不受影响，dev/prod 矩阵仍可跑。
+    if (viaTestSeam && kReleaseMode) {
+      throw StateError('AudioPackInstaller.forEnv 仅允许测试/调试构建使用');
+    }
+  }
 
   final http.Client? _client;
   final Future<Directory> Function() _packDir;
@@ -292,6 +304,7 @@ class PackagedListeningVoice implements ListeningVoice {
           packDir: packDir,
           requested: enabled ?? true,
           env: AppEnvConfig.env,
+          viaTestSeam: false,
         );
 
   /// 仅测试：显式指定环境判据以覆盖 dev/prod 矩阵。
@@ -304,15 +317,22 @@ class PackagedListeningVoice implements ListeningVoice {
           packDir: packDir,
           requested: enabled ?? true,
           env: env,
+          viaTestSeam: true,
         );
 
   PackagedListeningVoice._({
     Future<Directory> Function()? packDir,
     required bool requested,
     required AppEnv env,
+    required bool viaTestSeam,
   })  : _packDir = packDir ?? AudioPackInstaller._defaultPackDir,
         _env = env,
-        _enabled = resolveAudioPackEnabled(env: env, requested: requested);
+        _enabled = resolveAudioPackEnabled(env: env, requested: requested) {
+    // 与安装器同源的 R-1 运行时边界。
+    if (viaTestSeam && kReleaseMode) {
+      throw StateError('PackagedListeningVoice.forEnv 仅允许测试/调试构建使用');
+    }
+  }
 
   final Future<Directory> Function() _packDir;
   final AppEnv _env;

@@ -149,4 +149,18 @@ gradle.taskGraph.whenReady {
                 "请去掉 --dart-define=CS_TEST_UNLOCK 或改用 --flavor dev。"
         )
     }
+    // R-1：正式 Release 不允许把编译期环境切成 dev。
+    // 读取实际传入的 APP_ENV 值（区分 dev / prod），只看 define 名不够。
+    val appEnv = defines
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("APP_ENV=") }
+        ?.substringAfter('=')
+        ?.trim()
+        ?.lowercase()
+    if (appEnv == "dev") {
+        throw GradleException(
+            "prod 构建禁止 APP_ENV=dev（正式包必须是 prod 环境）。" +
+                "请去掉 --dart-define=APP_ENV=dev 或改用 --flavor dev。"
+        )
+    }
 }
