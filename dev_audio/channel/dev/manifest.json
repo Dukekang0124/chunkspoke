@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "channel": "dev",
+  "packVersion": "dev-placeholder-1",
+  "files": [
+    {
+      "path": "s2_01.wav",
+      "sha256": "946c3f59f3e671ef87ad6655ece8bfc00c451f868f751787278c2d462f4bde26",
+      "size": 6444,
+      "text": "Hello"
+    }
+  ]
+}

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/listening_article.dart';
+import '../services/app_env.dart';
+import '../services/audio_pack.dart';
 import '../services/listening_audio.dart';
 import '../services/listening_store.dart';
 import '../services/loaders.dart';
@@ -39,11 +41,59 @@ class ListeningDebugScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
+          if (AppEnvConfig.isDev) _devAudioPackCard(context),
+          if (AppEnvConfig.isDev) const SizedBox(height: 12),
           for (final a in pack.articles) ...[
             _articleTile(context, a, store),
             const SizedBox(height: 8),
           ],
         ],
+      ),
+    );
+  }
+
+  /// 仅 dev 构建可见：预生成音频包开关 + 手动安装（失败自动回退 TTS）。
+  Widget _devAudioPackCard(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kPrimary.withValues(alpha: 0.3)),
+      ),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: AppEnvConfig.packagedAudioEnabled,
+        builder: (context, on, _) => Column(
+          children: [
+            SwitchListTile(
+              title: Text('使用预生成音频（dev）',
+                  style: TextStyle(color: kText, fontSize: 14)),
+              subtitle: Text(
+                '无可用音频包时自动回退系统 TTS；正式包不显示此开关',
+                style: TextStyle(color: kTextMuted, fontSize: 11),
+              ),
+              value: on,
+              activeThumbColor: kPrimary,
+              onChanged: (v) => AppEnvConfig.packagedAudioEnabled.value = v,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () async {
+                  final ok = await AudioPackInstaller().install();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(ok
+                        ? 'dev 音频包已校验并安装'
+                        : '安装失败：未改动旧包，已回退现有 TTS 管线'),
+                    duration: const Duration(seconds: 3),
+                  ));
+                },
+                child: Text('安装 / 更新 dev 音频包',
+                    style: TextStyle(color: kPrimary, fontSize: 12)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

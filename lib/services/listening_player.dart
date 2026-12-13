@@ -26,12 +26,14 @@ class ListeningPlayerController extends ChangeNotifier {
     required this.progress,
     required this.tts,
     required this.article,
+    ListeningVoice? voice,
     this.content,
     this.loadStates,
     ListeningAudioPipeline? pipeline,
     AudioPlayer? player,
     ListeningPlayback? playback,
-  })  : pipeline = pipeline ?? ListeningAudioPipeline(),
+  })  : voice = voice ?? tts,
+        pipeline = pipeline ?? ListeningAudioPipeline(),
         _player = player ?? AudioPlayer(),
         playback = playback ?? ListeningPlayback.instance,
         _preferExplain = progress.listening.explainMode {
@@ -63,6 +65,9 @@ class ListeningPlayerController extends ChangeNotifier {
   final ProgressService progress;
   final TtsService tts;
   final ListeningArticle article;
+
+  /// 合成音源：默认系统 TTS；dev 预览可切到预生成音频包骨架。
+  final ListeningVoice voice;
 
   /// 讲解版需要库内释义；缺内容包时所有块按「缺释义」优雅跳过。
   final ContentPack? content;
@@ -165,7 +170,7 @@ class ListeningPlayerController extends ChangeNotifier {
       final segments = _preferExplain ? await _explanationSegments() : null;
       final p = await pipeline.prepare(
         article,
-        tts,
+        voice,
         rate: speed,
         explanations: segments,
         onProgress: (done, total) {
@@ -754,7 +759,7 @@ class ListeningPlayerController extends ChangeNotifier {
       final segments = explainMode ? await _explanationSegments() : null;
       final p = await pipeline.prepare(
         article,
-        tts,
+        voice,
         rate: speed,
         explanations: segments,
         onProgress: (done, total) {

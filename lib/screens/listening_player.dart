@@ -7,8 +7,10 @@ import 'package:provider/provider.dart';
 
 import '../models/content_pack.dart';
 import '../models/listening_article.dart';
+import '../services/app_env.dart';
 import '../services/asr_budget.dart';
 import '../services/asr_guard.dart';
+import '../services/audio_pack.dart';
 import '../services/chunk_asset.dart';
 import '../services/listening_audio.dart';
 import '../services/listening_learn.dart';
@@ -120,6 +122,9 @@ class _ListeningPlayerPageState extends State<ListeningPlayerPage>
     _c = ListeningPlayerController(
       progress: progress,
       tts: tts,
+      voice: AppEnvConfig.isDev && AppEnvConfig.packagedAudioEnabled.value
+          ? PackagedListeningVoice()
+          : null,
       article: widget.article,
       content: content,
       loadStates: () async {
