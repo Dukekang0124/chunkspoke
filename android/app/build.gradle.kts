@@ -149,15 +149,25 @@ gradle.taskGraph.whenReady {
                 "请去掉 --dart-define=CS_TEST_UNLOCK 或改用 --flavor dev。"
         )
     }
-    // R-1：正式 Release 不允许把编译期环境切成 dev。
-    // 读取实际传入的 APP_ENV 值（区分 dev / prod），只看 define 名不够。
-    val appEnv = defines
+    // R-1 / P-1：正式 Release 不允许把编译期环境切成 dev，也不允许重复的 APP_ENV。
+    // Flutter 的 dartDefines 保序且不去重；Gradle 侧无论 firstOrNull 还是 lastOrNull，
+    // 都可能与 Dart String.fromEnvironment（重复时取最后一个）判断不一致。
+    // 因此 fail-closed：收集全部 APP_ENV= 值，>1 个一律拒绝，不看顺序、不取首/尾；
+    // 唯一值才按与 parseAppEnv 等价的规则（trim + lowercase == dev）判定，
+    // 缺省 / 空值 / 未知值一律放行，与 Dart 实际行为一致。
+    val appEnvValues = defines
         .map { it.trim() }
-        .firstOrNull { it.startsWith("APP_ENV=") }
-        ?.substringAfter('=')
-        ?.trim()
-        ?.lowercase()
-    if (appEnv == "dev") {
+        .filter { it.startsWith("APP_ENV=") }
+        .map { it.substringAfter('=').trim().lowercase() }
+    if (appEnvValues.size > 1) {
+        throw GradleException(
+            "prod 构建禁止重复的 APP_ENV 定义（共 ${appEnvValues.size} 个：" +
+                "${appEnvValues.joinToString()}）。" +
+                "Gradle 与 Dart 对重复 --dart-define 的取值语义不一致，" +
+                "请只保留一个 APP_ENV 定义，或改用 --flavor dev。"
+        )
+    }
+    if (appEnvValues.singleOrNull() == "dev") {
         throw GradleException(
             "prod 构建禁止 APP_ENV=dev（正式包必须是 prod 环境）。" +
                 "请去掉 --dart-define=APP_ENV=dev 或改用 --flavor dev。"
