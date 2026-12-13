@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/listening_article.dart';
+import 'app_env.dart';
 import 'listening_explanation.dart';
 import 'wav_codec.dart';
 
@@ -201,6 +202,18 @@ int estimateLiveSentenceMs(String text) {
   return (words * 400).clamp(800, 20000);
 }
 
+/// 听力缓存目录名的唯一判据：正式包沿用历史 `listening_audio`（旧缓存不迁移），
+/// dev 用独立目录 `listening_audio_dev`，两套互不读取。
+/// 抽成纯函数是为了单测能直接用 [AppEnv.dev] / [AppEnv.prod] 证明目录隔离，
+/// 而不依赖构建期 `--dart-define=APP_ENV` 或手写临时目录；生产路径规则不变。
+String resolveListeningCacheDirName(AppEnv env) => env == AppEnv.dev
+    ? AppEnvConfig.devListeningCacheDir
+    : AppEnvConfig.prodListeningCacheDir;
+
+/// 按真实环境判据把缓存目录挂到临时目录下。
+String resolveListeningCacheDir(String basePath, AppEnv env) =>
+    p.join(basePath, resolveListeningCacheDirName(env));
+
 /// 逐句合成 → WAV 落盘缓存 → 实测时长回填时间轴。
 ///
 /// 缓存键 = 文章 id + 句 id + 音色 key；音色切换后整篇失效重合成。
@@ -222,7 +235,7 @@ class ListeningAudioPipeline {
 
   static Future<Directory> _defaultCacheDir() async {
     final tmp = await getTemporaryDirectory();
-    return Directory(p.join(tmp.path, 'listening_audio'));
+    return Directory(resolveListeningCacheDir(tmp.path, AppEnvConfig.env));
   }
 
   /// 串行化：同一时刻只跑一个 prepare，避免索引与文件互相踩踏。
