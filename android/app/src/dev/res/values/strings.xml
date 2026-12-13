@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- dev flavor 覆盖：与正式包并存时一眼能分辨。 -->
+    <string name="app_name">ChunkSpoke 测试</string>
+</resources>

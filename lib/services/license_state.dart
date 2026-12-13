@@ -16,6 +16,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'database.dart';
+import 'app_env.dart';
 import 'license_code.dart';
 
 /// 构建注入：`--dart-define=CS_UNLOCK_SECRET=...`（正式包必须给真 secret）。
@@ -107,14 +108,20 @@ class LicenseState extends ChangeNotifier {
     List<String>? secrets,
     DateTime Function()? clock,
     Random? random,
+    bool? testUnlock,
   })  : _db = db,
         _clock = clock ?? DateTime.now,
         _random = random ?? Random.secure(),
+        // 构建期开关只经 AppEnvConfig 收口；prod 即使注入 define 也恒为 false。
+        _testUnlock = testUnlock ?? AppEnvConfig.testUnlockEnabled,
         secrets = secrets ?? _secretsFromBuild();
 
   final AppDatabase _db;
   final DateTime Function() _clock;
   final Random _random;
+
+  /// 仅 dev 内部测试包可置位；不写任何 kv，卸载/回退即消失。
+  final bool _testUnlock;
 
   /// CURRENT 在前，PREV 兜底（双 secret 轮换期旧码继续可验）。
   final List<String> secrets;
@@ -157,11 +164,12 @@ class LicenseState extends ChangeNotifier {
 
   String get deviceId => _deviceId;
 
-  bool get hasLicense => _edition != null;
+  bool get hasLicense => _testUnlock || _edition != null;
 
   /// 是否真的享有 PRO 权益：档位是 PRO 且没被吊销。
   /// 只有 PRO 放行；1.10.2 起 TRIAL/BETA 已从脚本与解析层一起移除（P0-2）。
-  bool get isPro => _edition == kEditionPro && _verifyState != kVerifyRejected;
+  bool get isPro =>
+      _testUnlock || (_edition == kEditionPro && _verifyState != kVerifyRejected);
 
   /// 全量权益 = PRO 或老用户。老用户终身全量，不受任何墙影响。
   bool get hasFullAccess => isPro || legacyEligible;

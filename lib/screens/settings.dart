@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/app_env.dart';
 import '../services/clip_linkage.dart';
 import '../services/loaders.dart';
 import '../services/update/update_service.dart';
@@ -1817,7 +1818,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             const SizedBox(height: 12),
             _speedCard(context),
-            if (kDebugMode || _kListeningPreview) ...[
+            if (kDebugMode || AppEnvConfig.isDev || _kListeningPreview) ...[
               const SizedBox(height: 12),
               _listeningDebugEntry(context),
             ],

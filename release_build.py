@@ -178,7 +178,9 @@ def recolor_icon():
 
 def build_arm64(build_number=None, dart_define='', cwd=DST, no_pub=True):
     # --no-pub：pub 缓存已暖，跳过构建内联网 pub get（曾因网络抖动挂死整轮）
-    cmd = (f'"{FLUTTER}" build apk --release --split-per-abi '
+    # 2026-12-08：新增 dev/prod flavor 后，正式包必须显式 --flavor prod。
+    # 命令其余参数与发布行为不变。
+    cmd = (f'"{FLUTTER}" build apk --release --flavor prod --split-per-abi '
            f'-P force-version-code-ignoring-abi=true'
            f'{" --no-pub" if no_pub else ""}{dart_define}')
     if build_number is not None:
@@ -188,8 +190,14 @@ def build_arm64(build_number=None, dart_define='', cwd=DST, no_pub=True):
     rc = sh(cmd, cwd=cwd)
     if rc != 0:
         raise SystemExit(f'[build] flutter build 失败，退出码 {rc}')
+    # Flutter 带 flavor 后产物名变为 app-arm64-v8a-prod-release.apk；
+    # 复制回旧名，后续 staging / 上传 / 校验脚本的路径与行为保持不变。
+    flavored = os.path.join(cwd, 'build', 'app', 'outputs', 'flutter-apk',
+                            'app-arm64-v8a-prod-release.apk')
     apk = os.path.join(cwd, 'build', 'app', 'outputs', 'flutter-apk',
                        'app-arm64-v8a-release.apk')
+    if os.path.abspath(flavored) != os.path.abspath(apk):
+        shutil.copyfile(flavored, apk)
     return apk, certutil_sha(apk), os.path.getsize(apk)
 
 

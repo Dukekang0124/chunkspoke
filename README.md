@@ -26,7 +26,7 @@ minSdkVersion 24
 ```
 然后：
 ```bash
-flutter build apk --release     # 产物：build/app/outputs/flutter-apk/app-release.apk
+flutter build apk --release --flavor prod     # 产物：build/app/outputs/flutter-apk/app-prod-release.apk
 # 或直接连真机调试：flutter run
 ```
 

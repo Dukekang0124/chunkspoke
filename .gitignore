@@ -70,3 +70,7 @@ chunkspoke-ai/
 
 # 1.6.0 真 secret（GATE-162 §三：只放本机，不入库；目录内为 unlock_secret.json）
 /secret/
+
+# 安卓签名配置（正式与 dev 均不入库；dev 证书在 secret/android/）
+android/key.properties
+android/key.properties.dev

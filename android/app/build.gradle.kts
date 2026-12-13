@@ -1,5 +1,7 @@
 import java.io.FileInputStream
+import java.util.Base64
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -15,6 +17,14 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKey = keystorePropertiesFile.exists()
 if (hasReleaseKey) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+
+// dev 内部测试包使用独立证书（与正式包不同签名 → 可并存安装）。
+val devKeystoreProperties = Properties()
+val devKeystorePropertiesFile = rootProject.file("key.properties.dev")
+val hasDevKey = devKeystorePropertiesFile.exists()
+if (hasDevKey) {
+    FileInputStream(devKeystorePropertiesFile).use { devKeystoreProperties.load(it) }
 }
 
 android {
@@ -53,17 +63,45 @@ android {
                 storePassword = keystoreProperties["storePassword"] as String
             }
         }
+        if (hasDevKey) {
+            create("devRelease") {
+                keyAlias = devKeystoreProperties["keyAlias"] as String
+                keyPassword = devKeystoreProperties["keyPassword"] as String
+                storeFile = file(devKeystoreProperties["storeFile"] as String)
+                storePassword = devKeystoreProperties["storePassword"] as String
+            }
+        }
     }
 
-    buildTypes {
-        release {
-            // V18-1：key.properties 存在时用固化的 release 签名（证书 = 线上包），
-            // 缺失时回落 debug，保证无密钥环境的常规开发不受阻。
+    flavorDimensions += "env"
+    productFlavors {
+        // 内部测试包：com.chunkspoke.app.dev，应用名「ChunkSpoke 测试」，
+        // 独立签名 → 与正式包并存；数据沙箱也按 applicationId 天然隔离。
+        create("dev") {
+            dimension = "env"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            signingConfig = if (hasDevKey) {
+                signingConfigs.getByName("devRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+        // 正式包：包名/版本/签名与改造前完全一致（versionName 不加后缀）。
+        create("prod") {
+            dimension = "env"
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+    }
+
+    buildTypes {
+        // 签名由 flavor 决定（dev=独立证书，prod=原固化证书），
+        // buildType 不再覆盖，避免 dev 沿用正式签名。
+        release {
         }
     }
 
@@ -87,4 +125,28 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+
+// 构建期硬闸：prod release 只要带了 CS_TEST_UNLOCK 就拒绝构建。
+// Dart 侧 AppEnvConfig 还有第二道（prod 恒 false），两道都不可绕过。
+gradle.taskGraph.whenReady {
+    val prodRelease = allTasks.any {
+        it.name == "assembleProdRelease" || it.name == "bundleProdRelease"
+    }
+    if (!prodRelease) return@whenReady
+    val raw = project.findProperty("dart-defines")?.toString().orEmpty()
+    if (raw.isBlank()) return@whenReady
+    val defines = raw.split(",").mapNotNull { encoded ->
+        try {
+            String(Base64.getDecoder().decode(encoded))
+        } catch (_: Exception) {
+            null
+        }
+    }
+    if (defines.any { it.trim().startsWith("CS_TEST_UNLOCK") }) {
+        throw GradleException(
+            "prod 构建禁止 CS_TEST_UNLOCK（测试解锁只允许 dev flavor）。" +
+                "请去掉 --dart-define=CS_TEST_UNLOCK 或改用 --flavor dev。"
+        )
+    }
 }

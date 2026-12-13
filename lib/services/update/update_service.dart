@@ -9,6 +9,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'version_compare.dart';
 import 'sha256_util.dart';
+import '../app_env.dart';
 import '../download/download_diag.dart';
 import '../download/segment_fetch.dart';
 
@@ -233,23 +234,12 @@ class DownloadHandle {
 class UpdateService {
   /// 内置更新源：GitHub raw 直链（应用常量，用户不可见/不可改）。
   /// 可用 `--dart-define=CHUNKSPOKE_UPDATE_URL=...` 在构建期覆盖（调试/迁移用）。
-  static const String defaultRemoteUrl = String.fromEnvironment(
-    'CHUNKSPOKE_UPDATE_URL',
-    defaultValue:
-        'https://raw.githubusercontent.com/Dukekang0124/chunkspoke/main/version.json',
-  );
+  static const String defaultRemoteUrl = AppEnvConfig.prodRawManifestUrl;
 
   /// 远端清单候选源：按顺序尝试，任一可用即返回（避免单源失败直接「检查失败」）。
-  /// - 官网同源副本：发版即生效，不受 CDN 缓存滞后影响；
-  /// - jsDelivr @main：1.5.7 起回退别名（DDS §20.4）。tag 只作发布锚点，
-  ///   主分支别名随发版提交前进；国内可达，但边缘缓存可能滞后数分钟；
-  /// - raw：内容即时生效，但国内真机常不可达，仅作最后兜底。
-  static const List<String> manifestUrls = <String>[
-    'https://dukekang0124.github.io/chunkspoke/version.json',
-    'https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke@main/version.json',
-    defaultRemoteUrl,
-    // 'https://<你的OSS或CDN域名>/chunkspoke/version.json', // 建议补充为第一优先级
-  ];
+  /// 正式包保持原有三源；**dev 构建只返回独立 dev 清单**，绝不回退到下面任何
+  /// 正式地址。环境判据统一在 [AppEnvConfig] 里，禁止在本文件散落 if。
+  static List<String> get manifestUrls => AppEnvConfig.updateManifestUrls;
 
   /// 下载落盘文件名（固定；供「本地已有完整包则直接安装」复用）。
   static const String apkFileName = 'chunkspoke_update.apk';
