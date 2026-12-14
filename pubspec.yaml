@@ -53,6 +53,7 @@ flutter:
     - assets/content_pack.json
     - assets/listening_articles.json
     - assets/version.json
+    - assets/voice_catalog.json
     - assets/legal/LICENSE-GPLv3.txt
     - assets/legal/SOURCE-OFFER.txt
     - assets/legal/VOICE-PACK-NOTICE.txt

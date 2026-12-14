@@ -15,6 +15,9 @@ import 'services/notification_service.dart';
 import 'services/progress_guard.dart';
 import 'services/review_notify.dart';
 import 'services/theme_provider.dart';
+import 'services/voice/unified_voice_service.dart';
+import 'services/voice/voice_catalog.dart';
+import 'services/voice/voice_settings.dart';
 import 'services/zipformer_asr.dart';
 import 'ui/theme.dart';
 import 'ui/error_page.dart';
@@ -102,6 +105,29 @@ Future<void> bootstrap() async {
       },
     );
     await tts.init();
+
+    // S1-A：统一语音配置与服务入口。注入失败不阻塞启动，退化为旧服务直连。
+    // 目录文件为唯一 Voice ID 来源；G1/G3 未关闭时所有音色均 pending，
+    // 门面只提供语义入口与显式 readiness，不会自动启用未授权音源。
+    final voiceCatalog = await VoiceCatalog.load();
+    final voiceSettings = VoiceSettings(
+      catalog: voiceCatalog,
+      readKv: (k) => progress.database.getKv(k),
+      writeKv: (k, v) => progress.database.setKv(k, v),
+      readAllKv: () => progress.database.getAllKv(),
+      onEvent: (e, p) => progress.logEvent(e, p),
+    );
+    try {
+      await voiceSettings.init();
+    } catch (e, st) {
+      CrashLog.write('VoiceSettings.init: $e', st);
+    }
+    final unifiedVoice = UnifiedVoiceService(
+      settings: voiceSettings,
+      catalog: voiceCatalog,
+      offlinePackReady: () => false,
+      onEvent: (e, p) => progress.logEvent(e, p),
+    );
     // 音色分布（指令 H）：每次启动记一条当前实际生效的发声配置快照。
     try {
       final v = tts.selectedVoice;
@@ -164,6 +190,9 @@ Future<void> bootstrap() async {
           Provider<ContentPack>.value(value: content),
           Provider<ListeningPack>.value(value: listening),
           Provider<TtsService>.value(value: tts),
+          Provider<VoiceCatalog>.value(value: voiceCatalog),
+          Provider<UnifiedVoiceService>.value(value: unifiedVoice),
+          ChangeNotifierProvider<VoiceSettings>.value(value: voiceSettings),
           ChangeNotifierProvider<HdVoiceService>.value(value: hdVoice),
           ChangeNotifierProvider<MotionService>(
               create: (_) => MotionService()),

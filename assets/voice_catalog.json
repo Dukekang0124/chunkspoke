@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "defaultVoiceId": "v1_default",
+  "voices": [
+    {
+      "id": "v1_default",
+      "label": "V1 女声（默认）",
+      "gender": "female",
+      "status": "experimental",
+      "description": "内部试听代号对应的语义位；供应商与商用授权未确认，禁止进入正式分发。",
+      "license": {
+        "status": "pending",
+        "note": "G1 未关闭：模型权重书面授权未取得；G3 未关闭：源码要约覆盖缺口。"
+      },
+      "bindings": {
+        "flutter_tts": {
+          "engine": "flutter_tts",
+          "licenseStatus": "pending",
+          "note": "系统引擎仅为兼容占位，不构成正式音色绑定。"
+        },
+        "piper_vits": {
+          "engine": "piper_vits",
+          "licenseStatus": "pending",
+          "note": "现有离线 Piper 音色仅为技术承载候选，未映射为 V1 正式 Voice ID。"
+        }
+      }
+    },
+    {
+      "id": "v3_male",
+      "label": "V3 男声（可选）",
+      "gender": "male",
+      "status": "experimental",
+      "description": "内部试听代号对应的语义位；供应商与商用授权未确认，禁止进入正式分发。",
+      "license": {
+        "status": "pending",
+        "note": "G1 未关闭：模型权重书面授权未取得；G3 未关闭：源码要约覆盖缺口。"
+      },
+      "bindings": {
+        "flutter_tts": {
+          "engine": "flutter_tts",
+          "licenseStatus": "pending",
+          "note": "系统引擎仅为兼容占位，不构成正式音色绑定。"
+        },
+        "piper_vits": {
+          "engine": "piper_vits",
+          "licenseStatus": "pending",
+          "note": "现有离线 Piper 音色仅为技术承载候选，未映射为 V3 正式 Voice ID。"
+        }
+      }
+    }
+  ]
+}
