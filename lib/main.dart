@@ -15,6 +15,7 @@ import 'services/notification_service.dart';
 import 'services/progress_guard.dart';
 import 'services/review_notify.dart';
 import 'services/theme_provider.dart';
+import 'services/voice/unified_voice_backend.dart';
 import 'services/voice/unified_voice_service.dart';
 import 'services/voice/voice_catalog.dart';
 import 'services/voice/voice_settings.dart';
@@ -122,11 +123,19 @@ Future<void> bootstrap() async {
     } catch (e, st) {
       CrashLog.write('VoiceSettings.init: $e', st);
     }
+    final voiceBackend = LegacyVoiceBackend(tts: tts, hdVoice: hdVoice);
+    final voiceRatePolicy = VoiceRatePolicy(
+      globalFactor: () => progress.ttsSpeed.factor,
+      scenarioFactor: (levelKey) =>
+          levelKey == null ? null : progress.listening.speedOverrideFor(levelKey),
+    );
     final unifiedVoice = UnifiedVoiceService(
       settings: voiceSettings,
       catalog: voiceCatalog,
       offlinePackReady: () => false,
       onEvent: (e, p) => progress.logEvent(e, p),
+      backend: voiceBackend,
+      ratePolicy: voiceRatePolicy,
     );
     // 音色分布（指令 H）：每次启动记一条当前实际生效的发声配置快照。
     try {

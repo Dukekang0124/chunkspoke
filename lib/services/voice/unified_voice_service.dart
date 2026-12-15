@@ -1,42 +1,116 @@
-/// 统一语音服务入口（S1-A）：门面 + 语义 ID 映射 + readiness 状态。
+/// 统一语音服务入口（S1-A 门面 + S1-B 真实委托）。
 ///
-/// 边界（必须明确）：
-/// - 本类只提供**统一入口与能力探测**，不改变任何业务模块的调用点；
-///   调用收口属 S1-B（报告 §10.3）及后续包。
-/// - 底层仍委托现有 [TtsService] / [HdVoiceService]，不引入新引擎、
-///   不生成或替换正式音频。
-/// - 语速参数只做归一化与透传；变速实现（消三条强制系统分叉）属 S1-C。
+/// 边界：
+/// - 业务层只传文本、语义 ID（由 settings 持有）和 purpose；
+/// - 供应商 Voice ID / 模型 ID 只从 [VoiceBinding] 进入委托层；
+/// - pending 音色 fail-closed，不因为本地有模型就自动允许播放；
+/// - 三条历史强制分叉与磨耳朵 WAV 队列仍保留到 S1-C/S1-D，本文件不偷改。
 library;
 
+import 'unified_voice_backend.dart';
 import 'voice_catalog.dart';
 import 'voice_descriptor.dart';
 import 'voice_settings.dart';
 
-/// 语速档位归一化结果：只描述意图，不改变现有引擎参数。
+/// 双轴语速来源（D10）。
+enum VoiceRateSource { global, scenario, explicit, fallback }
+
+/// 语速意图：rate 是倍率语义（0.75/1.0/1.25），不是供应商引擎裸参数。
 class VoiceRateIntent {
-  const VoiceRateIntent({this.rate, this.purpose = VoicePurpose.dynamicSpeech});
+  const VoiceRateIntent({
+    this.rate,
+    this.purpose = VoicePurpose.dynamicSpeech,
+    this.source = VoiceRateSource.global,
+  });
 
   final double? rate;
   final VoicePurpose purpose;
+  final VoiceRateSource source;
 
   /// 听辨训练必须显式声明 purpose，避免误用普通朗读参数。
   bool get isListeningPick => purpose == VoicePurpose.listeningPick;
 }
 
-/// 统一语音服务门面。
+/// D10 双轴语速策略。
+///
+/// - [globalFactor] 来自 `ttsSpeed`，是用户全局朗读偏好；
+/// - [scenarioFactor] 来自 `listen_speed_overrides`，是磨耳朵按级别记忆的内容轴倍速；
+/// - 旧 key 本阶段都保留，物理迁移属后续阶段。
+class VoiceRatePolicy {
+  const VoiceRatePolicy({
+    required this.globalFactor,
+    this.scenarioFactor,
+  });
+
+  final double Function() globalFactor;
+  final double? Function(String? levelKey)? scenarioFactor;
+}
+
+bool _validFactor(double? v) =>
+    v != null && v.isFinite && v > 0 && v <= 4.0;
+
+/// 纯函数：统一解析全局轴 / 场景轴 / 显式覆盖的优先级。
+///
+/// 优先级：显式覆盖 > 场景轴（仅 article/listeningPick）> 全局轴 > 默认 1.0。
+/// 非法显式值不污染全局值，回落默认档。
+VoiceRateIntent resolveVoiceRate({
+  required VoicePurpose purpose,
+  required double globalFactor,
+  double? scenarioFactor,
+  double? explicitFactor,
+}) {
+  if (_validFactor(explicitFactor)) {
+    return VoiceRateIntent(
+      rate: explicitFactor,
+      purpose: purpose,
+      source: VoiceRateSource.explicit,
+    );
+  }
+  final sceneAxis = purpose == VoicePurpose.article ||
+      purpose == VoicePurpose.listeningPick ||
+      purpose == VoicePurpose.preGenerated;
+  if (sceneAxis && _validFactor(scenarioFactor)) {
+    return VoiceRateIntent(
+      rate: scenarioFactor,
+      purpose: purpose,
+      source: VoiceRateSource.scenario,
+    );
+  }
+  if (_validFactor(globalFactor)) {
+    return VoiceRateIntent(
+      rate: globalFactor,
+      purpose: purpose,
+      source: VoiceRateSource.global,
+    );
+  }
+  return const VoiceRateIntent(
+    rate: 1.0,
+    source: VoiceRateSource.fallback,
+  );
+}
+
+/// 统一语音服务门面 + 真实委托。
 class UnifiedVoiceService {
   UnifiedVoiceService({
     required this.settings,
     required this.catalog,
     required bool Function() offlinePackReady,
     void Function(String event, Map<String, dynamic> params)? onEvent,
-  }) : _offlinePackReady = offlinePackReady,
-       _onEvent = onEvent;
+    UnifiedVoiceBackend? backend,
+    VoiceRatePolicy? ratePolicy,
+  })  : _offlinePackReady = offlinePackReady,
+        _onEvent = onEvent,
+        _backend = backend,
+        _ratePolicy = ratePolicy;
 
   final VoiceSettings settings;
   final VoiceCatalog catalog;
   final bool Function() _offlinePackReady;
   final void Function(String event, Map<String, dynamic> params)? _onEvent;
+  final UnifiedVoiceBackend? _backend;
+  final VoiceRatePolicy? _ratePolicy;
+
+  UnifiedVoiceResult _lastResult = UnifiedVoiceResult.okResult;
 
   /// 配置是否已装配完成（未装配时不得发声）。
   bool get isInitialized => settings.isInitialized;
@@ -48,9 +122,19 @@ class UnifiedVoiceService {
 
   /// 统一缓存键前缀：包含语义 ID，使切音色后旧缓存不复用。
   ///
-  /// 真正的缓存键改造在 S1-B/S5；这里只提供语义维度，不触碰现有
+  /// 真正的缓存键改造在 S5/F；这里只提供语义维度，不触碰现有
   /// `listening_audio.dart` 的键算法。
   String get semanticVoiceKey => 'semantic:$activeVoiceId';
+
+  /// 供后续缓存/诊断使用的统一 voiceKey。
+  String get voiceKey => semanticVoiceKey;
+
+  /// 最近一次统一发声的显式结果。
+  UnifiedVoiceResult get lastResult => _lastResult;
+
+  String? get lastError => _lastResult.message;
+
+  UnifiedVoiceErrorCode get lastErrorCode => _lastResult.errorCode;
 
   /// 当前音色是否可进入正式分发（G1/G3 未关闭时为 false）。
   bool get isProductionEligible => settings.activeIsProductionEligible;
@@ -63,13 +147,10 @@ class UnifiedVoiceService {
   /// 当前音色是否具备可播放条件。
   ///
   /// 未授权/未下载均返回 false；调用方应显示显式提示，
-  /// 而不是自动切到系统 TTS（那是 S1-C/D 要消除的历史问题）。
+  /// 而不是自动切到系统 TTS。
   bool get canSpeak => readiness == VoiceReadiness.ready;
 
-  /// 语速意图归一化。
-  ///
-  /// - 非法值（<=0 / NaN）回落为 null（交由现有服务用默认档）；
-  /// - 听辨 purpose 只做标记，不在此处改引擎参数。
+  /// 语速意图归一化（兼容 S1-A 测试）：非法值回落 null，由现有引擎用默认档。
   VoiceRateIntent normalizeRate(double? rate, VoicePurpose purpose) {
     if (rate == null || rate.isNaN || rate <= 0) {
       return VoiceRateIntent(purpose: purpose);
@@ -77,22 +158,226 @@ class UnifiedVoiceService {
     return VoiceRateIntent(rate: rate, purpose: purpose);
   }
 
-  /// 统一入口的调用契约（只记录意图，不执行发声）。
-  ///
-  /// 真实 speak 委托留在 S1-B 收口时接；本包提供可测试的统一契约，
-  /// 避免"只新增一个服务类就宣称全产品已统一"。
+  /// D10 真实解析：把全局轴和场景轴合成为本次调用的倍率。
+  VoiceRateIntent resolveRate(
+    VoicePurpose purpose, {
+    double? explicitFactor,
+    String? levelKey,
+  }) {
+    final scenario = _ratePolicy?.scenarioFactor?.call(levelKey);
+    final global = _ratePolicy?.globalFactor.call() ?? 1.0;
+    return resolveVoiceRate(
+      purpose: purpose,
+      globalFactor: global,
+      scenarioFactor: scenario,
+      explicitFactor: explicitFactor,
+    );
+  }
+
+  /// 按 purpose 选择目录 binding。供应商 ID 永远留在 binding 内。
+  VoiceBinding? bindingFor(VoicePurpose purpose) {
+    final v = settings.activeVoice;
+    if (v == null) return null;
+    switch (purpose) {
+      case VoicePurpose.listeningPick:
+        return v.bindingFor.piperVits ?? v.bindingFor.flutterTts;
+      case VoicePurpose.article:
+      case VoicePurpose.preGenerated:
+        return v.bindingFor.preGenerated ??
+            v.bindingFor.piperVits ??
+            v.bindingFor.flutterTts;
+      case VoicePurpose.audition:
+      case VoicePurpose.dynamicSpeech:
+        return v.bindingFor.flutterTts ?? v.bindingFor.piperVits;
+    }
+  }
+
+  UnifiedVoiceResult? _guard() {
+    if (!settings.isInitialized) {
+      return UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.notInitialized,
+        message: '语音配置尚未就绪',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+    }
+    final v = settings.activeVoice;
+    if (v == null) {
+      return UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.unsupportedVoice,
+        message: '当前音色不在目录中',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+    }
+    if (!v.license.isConfirmed) {
+      return UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.pendingLicense,
+        message: '该音色授权尚未确认，暂不可播放',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+    }
+    if (v.status != 'active') {
+      return UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.unsupportedVoice,
+        message: '该音色尚未启用',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+    }
+    if (!canSpeak) {
+      return UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.resourceUnavailable,
+        message: readiness == VoiceReadiness.needsDownload
+            ? '音色资源尚未下载'
+            : '音色资源不可用',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+    }
+    return null;
+  }
+
+  Future<UnifiedVoiceResult> _delegate(
+    String text,
+    Future<UnifiedVoiceResult> Function(UnifiedVoiceBackend backend) call, {
+    required VoicePurpose purpose,
+    required double? explicitFactor,
+    required String? levelKey,
+  }) async {
+    final guarded = _guard();
+    if (guarded != null) {
+      _lastResult = guarded;
+      _emit('voice_speak_blocked', {
+        'semanticKey': semanticVoiceKey,
+        'purpose': purpose.name,
+        'reason': guarded.errorCode.name,
+      });
+      return guarded;
+    }
+    final intent = resolveRate(purpose,
+        explicitFactor: explicitFactor, levelKey: levelKey);
+    final binding = bindingFor(purpose);
+    if (binding == null) {
+      _lastResult = UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.unsupportedVoice,
+        message: '当前音色没有可用的引擎绑定',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+      return _lastResult;
+    }
+    final backend = _backend;
+    if (backend == null) {
+      _lastResult = UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.backendUnavailable,
+        message: '语音播放适配器未装配',
+        semanticVoiceKey: semanticVoiceKey,
+      );
+      return _lastResult;
+    }
+    try {
+      _lastResult = await call(backend);
+    } catch (e) {
+      _lastResult = UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.backendFailure,
+        message: '语音播放失败：$e',
+        semanticVoiceKey: semanticVoiceKey,
+        engine: binding.engine,
+      );
+    }
+    _emit('voice_speak', {
+      'semanticKey': semanticVoiceKey,
+      'purpose': purpose.name,
+      'rateSource': intent.source.name,
+      'success': _lastResult.ok,
+      'error': _lastResult.errorCode.name,
+    });
+    return _lastResult;
+  }
+
+  /// 真实发声入口。业务层只传文本与 purpose，不传供应商 ID。
+  Future<UnifiedVoiceResult> speak(
+    String text, {
+    VoicePurpose purpose = VoicePurpose.dynamicSpeech,
+    double? rate,
+    String? levelKey,
+  }) {
+    return _delegate(
+      text,
+      (b) => b.speak(
+        text,
+        binding: bindingFor(purpose),
+        semanticVoiceKey: semanticVoiceKey,
+        rateFactor: rate,
+      ),
+      purpose: purpose,
+      explicitFactor: rate,
+      levelKey: levelKey,
+    );
+  }
+
+  /// 顺序朗读：S1-C 分叉在本阶段保留，但调用方已统一到门面。
+  Future<UnifiedVoiceResult> speakAndWait(
+    String text, {
+    VoicePurpose purpose = VoicePurpose.dynamicSpeech,
+    String? levelKey,
+  }) {
+    return _delegate(
+      text,
+      (b) => b.speakAndWait(
+        text,
+        binding: bindingFor(purpose),
+        semanticVoiceKey: semanticVoiceKey,
+        rateFactor: resolveRate(purpose, levelKey: levelKey).rate,
+      ),
+      purpose: purpose,
+      explicitFactor: null,
+      levelKey: levelKey,
+    );
+  }
+
+  /// 磨耳朵 WAV 合成入口。S1-D 才接入队列，本阶段只建立契约。
+  Future<UnifiedVoiceResult> synthesizeToFile(
+    String text,
+    String fullPath, {
+    VoicePurpose purpose = VoicePurpose.article,
+    double? rate,
+    String? levelKey,
+  }) {
+    return _delegate(
+      text,
+      (b) => b.synthesizeToFile(
+        text,
+        fullPath,
+        binding: bindingFor(purpose),
+        semanticVoiceKey: semanticVoiceKey,
+        rateFactor: rate ?? resolveRate(purpose, levelKey: levelKey).rate,
+      ),
+      purpose: purpose,
+      explicitFactor: rate,
+      levelKey: levelKey,
+    );
+  }
+
+  /// 设置页唯一入口：写全局语义 ID，不直接碰供应商 ID。
+  Future<bool> selectVoice(String id) => settings.setActiveVoiceId(id);
+
+  Future<void> stop() async {
+    await _backend?.stop();
+  }
+
+  /// 统一入口的调用契约（记录意图，真实发声由 [speak] 完成）。
   Map<String, Object?> describeSpeechIntent(
     String text, {
     double? rate,
     VoicePurpose purpose = VoicePurpose.dynamicSpeech,
+    String? levelKey,
   }) {
-    final intent = normalizeRate(rate, purpose);
+    final intent = resolveRate(purpose,
+        explicitFactor: rate, levelKey: levelKey);
     final issue = _validate(text);
     final result = <String, Object?>{
       'voiceId': activeVoiceId,
       'semanticKey': semanticVoiceKey,
       'purpose': intent.purpose.name,
       'rate': intent.rate,
+      'rateSource': intent.source.name,
       'textLength': text.length,
       'readiness': readiness.name,
       'canSpeak': canSpeak,
