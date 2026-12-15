@@ -11,6 +11,9 @@ import '../services/llm_config.dart';
 import '../services/hd_voice.dart';
 import '../services/hd_voice_engine.dart';
 import '../services/hd_voice_types.dart';
+import '../services/voice/unified_voice_service.dart';
+import '../services/voice/voice_catalog.dart';
+import '../services/voice/voice_settings.dart';
 import '../services/voice_bench.dart';
 import '../services/vosk_engine.dart';
 import '../services/vosk_model.dart';
@@ -27,6 +30,7 @@ import '../ui/permission_preprompt.dart';
 import '../ui/theme.dart';
 import '../ui/theme_card.dart';
 import '../ui/feedback.dart';
+import '../ui/global_voice_card.dart';
 import 'ai_coach_screen.dart';
 import 'data_backup.dart';
 import 'diagnostics.dart';
@@ -712,8 +716,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// 「自然人声」组：多音色按需下载（每个音色独立成包），下载完成即生效；
-  /// 可随时切回系统发音，删除音色即回收空间。
+  /// 「自然人声」组：S1-B 起不再渲染，保留代码供 S1-H 诊断区迁移。
+  // ignore: unused_element
   Widget _naturalVoiceCard(BuildContext context) {
     final hd = Provider.of<HdVoiceService>(context);
     final tts = Provider.of<TtsService>(context, listen: false);
@@ -1295,7 +1299,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {});
   }
 
-  /// 发音音色：自动优选 / 逐个试听。仅语音朗读就绪时展示。
+  /// 系统音色卡：S1-B 起不再渲染，保留代码供 S1-H 诊断区迁移。
+  // ignore: unused_element
   Widget _voiceCard(BuildContext context) {
     final tts = Provider.of<TtsService>(context, listen: false);
     final sel = tts.selectedVoice;
@@ -1811,11 +1816,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             _ttsRow(context),
             const SizedBox(height: 12),
-            _naturalVoiceCard(context),
-            if (_ttsStatus == TtsStatus.ready) ...[
-              const SizedBox(height: 12),
-              _voiceCard(context),
-            ],
+            // S1-B：两张旧声音卡合并为一个全局语义音色入口。
+            GlobalVoiceCard(
+              settings: context.watch<VoiceSettings>(),
+              catalog: context.read<VoiceCatalog>(),
+              service: context.read<UnifiedVoiceService>(),
+              env: AppEnvConfig.env,
+            ),
             const SizedBox(height: 12),
             _speedCard(context),
             if (kDebugMode || AppEnvConfig.isDev || _kListeningPreview) ...[
