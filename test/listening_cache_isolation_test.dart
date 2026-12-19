@@ -29,6 +29,9 @@ class _Voice implements ListeningVoice {
   bool get preferHd => true;
 
   @override
+  String get fileExtension => 'wav';
+
+  @override
   String get voiceKey => 'hd:iso-test';
 
   @override

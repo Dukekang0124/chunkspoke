@@ -10,7 +10,10 @@ GNU General Public License version 3 or later（GPL-3.0-or-later）分发。
 --------------
 1) espeak-ng-data
    - 随以下模型包原样分发，未做修改：
+     https://huggingface.co/csukuangfj/vits-piper-en_US-kristin-medium
+     （发音包 hd-voice-piper-en-us-kristin-medium / kristin-medium-1）
      https://huggingface.co/csukuangfj/vits-piper-en_US-ljspeech-medium
+     （发音包 hd-voice-piper-en-us-medium / ljspeech-medium-2）
    - 上游项目（GPL-3.0-or-later）：
      https://github.com/espeak-ng/espeak-ng
 
@@ -40,5 +43,5 @@ ChunkSpoke 开发者（本发音包与 APK 的发布者）自发布之日起 3 �
 模型包所对应的确切提交，将提供上游对应发布标签的完整源码，并说明
 数据/二进制由该版本生成的依据。
 
-日期：2026-10-21
-发音包版本：ljspeech-medium-2
+日期：2026-10-21（2026-12-18 修订：补入 kristin-medium-1 发音包）
+发音包版本：ljspeech-medium-2 / kristin-medium-1

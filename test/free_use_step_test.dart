@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,8 +10,48 @@ import 'package:chunkspoke_flutter/models/content_pack.dart';
 import 'package:chunkspoke_flutter/services/database.dart';
 import 'package:chunkspoke_flutter/services/loaders.dart';
 import 'package:chunkspoke_flutter/services/speech.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_service.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_catalog.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_settings.dart';
 import 'package:chunkspoke_flutter/services/vosk_engine.dart';
 import 'package:chunkspoke_flutter/steps/free_use_step.dart';
+
+/// 项目现有范式（见 substitute_step_test）：confirmed+active 目录 + 内存 KV。
+String _voiceCatalogRaw() => jsonEncode({
+      'schemaVersion': 1,
+      'defaultVoiceId': 'v1_default',
+      'voices': [
+        {
+          'id': 'v1_default',
+          'label': 'V1 女声（默认）',
+          'gender': 'female',
+          'status': 'active',
+          'license': {'status': 'confirmed'},
+          'bindings': {
+            'flutter_tts': {
+              'engine': 'flutter_tts',
+              'licenseStatus': 'confirmed',
+            }
+          },
+        }
+      ],
+    });
+
+Future<UnifiedVoiceService> _unifiedVoice() async {
+  final catalog = parseVoiceCatalogString(_voiceCatalogRaw());
+  final kv = <String, String>{};
+  final settings = VoiceSettings(
+    catalog: catalog,
+    readKv: (k) async => kv[k],
+    writeKv: (k, v) async => kv[k] = v,
+  );
+  await settings.init();
+  return UnifiedVoiceService(
+    settings: settings,
+    catalog: catalog,
+    offlinePackReady: () => true,
+  );
+}
 
 class _FakeTts implements TtsAdapter {
   @override
@@ -121,12 +163,14 @@ void main() {
     );
 
     int? passedWith;
+    final uvs = await _unifiedVoice();
     await tester.binding.setSurfaceSize(const Size(900, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<TtsService>.value(value: TtsService(adapter: _FakeTts())),
+        Provider<UnifiedVoiceService>.value(value: uvs),
         Provider<ProgressService>.value(value: progress),
       ],
       child: MaterialApp(

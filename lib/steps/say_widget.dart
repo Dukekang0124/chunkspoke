@@ -77,7 +77,7 @@ class _SayWidgetState extends State<SayWidget> {
         p.azureRegion != null &&
         p.azureRegion!.isNotEmpty;
     _initMic();
-    Provider.of<TtsService>(context, listen: false).speak(widget.sentence);
+    speakUnifiedNotice(context, widget.sentence);
   }
 
   @override
@@ -153,7 +153,7 @@ class _SayWidgetState extends State<SayWidget> {
     _levelActive = false;
     setState(() => _level = 0);
     // 防回声自吞：录音开始前先停掉 TTS / 本地回放。
-    await Provider.of<TtsService>(context, listen: false).stop();
+    await stopUnified(context);
     await _rec.stopPlay();
     // 统一走原生 16k 单声道录音：L1（Azure 评测）与 L2（Vosk 识别）共用采集链路。
     final path = await _rec.start();
@@ -683,10 +683,7 @@ class _SayWidgetState extends State<SayWidget> {
           TextButton(
             onPressed: _active || _thinking
                 ? null
-                : () => speakOrHint(
-                    context,
-                    Provider.of<TtsService>(context, listen: false),
-                    widget.sentence),
+                : () => speakOrHint(context, widget.sentence),
             child: Text('重听', style: TextStyle(color: kTextSecondary)),
           ),
           const Spacer(),

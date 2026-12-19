@@ -67,7 +67,6 @@ class _FreeUseStepState extends State<FreeUseStep> {
   SilenceAutoStop? _silence;
   ValueListenable<EngineState>? _engineState;
 
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
   ProgressService get _p =>
       Provider.of<ProgressService>(context, listen: false);
 
@@ -310,7 +309,7 @@ class _FreeUseStepState extends State<FreeUseStep> {
     }
     if (_micBlocked || !_micReady) return;
     // 防回声自吞：录音开始前先停掉 TTS / 本地回放。
-    await _tts.stop();
+    await stopUnified(context);
     await _rec.stopPlay();
     final path = await _rec.start();
     if (!mounted) return;
@@ -338,8 +337,8 @@ class _FreeUseStepState extends State<FreeUseStep> {
     final text = widget.referenceText.trim().isEmpty
         ? widget.chunk.text
         : widget.referenceText;
-    final ok = await _tts.speak(text);
-    if (!ok && mounted) speakOrHint(context, _tts, text);
+    final ok = await speakUnified(context, text);
+    if (!ok && mounted) speakOrHint(context, text);
   }
 
   @override

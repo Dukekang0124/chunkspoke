@@ -20,6 +20,9 @@ import '../services/listening_shadow.dart';
 import '../services/loaders.dart';
 import '../services/recording.dart';
 import '../services/speech.dart';
+import '../services/voice/dev_voice_test.dart';
+import '../services/voice/s4_voice_service.dart';
+import '../services/voice/unified_voice_service.dart';
 import '../steps/practice_loop.dart';
 import '../ui/feedback.dart';
 import '../ui/sheet.dart';
@@ -115,18 +118,40 @@ class _ListeningPlayerPageState extends State<ListeningPlayerPage>
     }
   }
 
+  /// dev 指定音源（S4_V1 / S4_V3）：磨耳朵逐句合成走 S4 在线音源，
+  /// 与全局音色选择同源；实时降级路径仍走 UnifiedVoiceService（同一后端）。
+  ListeningVoice? _devS4ListeningVoice(UnifiedVoiceService unifiedVoice) {
+    if (!AppEnvConfig.devVoiceTestEnabled) return null;
+    final s4 = devS4VoiceFor(unifiedVoice.activeVoiceId);
+    if (s4 == null) return null;
+    final service = s4VoiceFromContext(context);
+    if (service == null) return null;
+    return S4ListeningVoice(service: service, voice: s4);
+  }
+
   void _createController() {
     final progress = Provider.of<ProgressService>(context, listen: false);
     final tts = Provider.of<TtsService>(context, listen: false);
     final content = Provider.of<ContentPack>(context, listen: false);
+    final unifiedVoice = Provider.of<UnifiedVoiceService>(context, listen: false);
     _c = ListeningPlayerController(
       progress: progress,
       tts: tts,
-      voice: AppEnvConfig.isDev && AppEnvConfig.packagedAudioEnabled.value
-          ? PackagedListeningVoice()
-          : null,
+      unifiedVoice: unifiedVoice,
+      voice: _devS4ListeningVoice(unifiedVoice) ??
+          (AppEnvConfig.isDev && AppEnvConfig.packagedAudioEnabled.value
+              ? PackagedListeningVoice()
+              : null),
       article: widget.article,
       content: content,
+      // 实时朗读降级时并行预合成下一句；只走全局音色对应的 S4 音源。
+      prefetchNext: (text, rate) async {
+        if (!mounted || !AppEnvConfig.devVoiceTestEnabled) return;
+        final target = devS4VoiceFor(unifiedVoice.activeVoiceId);
+        final service = s4VoiceFromContext(context);
+        if (target == null || service == null) return;
+        await service.prefetch(target, text, rateFactor: rate);
+      },
       loadStates: () async {
         final rows = await progress.chunkStore.allRows();
         return {for (final r in rows) r.chunkKey: r.assetState};
@@ -1804,7 +1829,7 @@ class _ChunkSheetState extends State<_ChunkSheet> {
                   visualDensity: VisualDensity.compact,
                   tooltip: '试听',
                   icon: Icon(Icons.volume_up, color: kPrimary, size: 22),
-                  onPressed: () => speakOrHint(context, tts, _r.chunk.text),
+                  onPressed: () => speakOrHint(context, _r.chunk.text),
                 ),
               ],
             ),

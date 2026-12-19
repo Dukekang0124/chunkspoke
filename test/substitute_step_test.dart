@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,11 @@ import 'package:chunkspoke_flutter/services/learning_flow.dart';
 import 'package:chunkspoke_flutter/services/loaders.dart';
 import 'package:chunkspoke_flutter/services/speech.dart';
 import 'package:chunkspoke_flutter/services/vosk_engine.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_backend.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_service.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_catalog.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_descriptor.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_settings.dart';
 import 'package:chunkspoke_flutter/steps/substitute_step.dart';
 
 class _FakeTts implements TtsAdapter {
@@ -31,6 +38,79 @@ class _FakeTts implements TtsAdapter {
   Future<int> speak(String text) async => 1;
   @override
   Future<void> stop() async {}
+}
+
+/// S1-B 测试替身：让 UnifiedVoiceService.speak() 走真实委托链但落到假 backend，
+/// 返回 ok 以避免触发 speakOrHint 的修复对话框，保持本测试原有断言行为。
+class _OkBackend implements UnifiedVoiceBackend {
+  @override
+  Future<UnifiedVoiceResult> speak(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> speakAndWait(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> synthesizeToFile(
+    String text,
+    String fullPath, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<void> stop() async {}
+}
+
+/// 项目现有范式（见 global_voice_card_test）：confirmed+active 目录 + 内存 KV。
+String _voiceCatalogRaw() => jsonEncode({
+      'schemaVersion': 1,
+      'defaultVoiceId': 'v1_default',
+      'voices': [
+        {
+          'id': 'v1_default',
+          'label': 'V1 女声（默认）',
+          'gender': 'female',
+          'status': 'active',
+          'license': {'status': 'confirmed'},
+          'bindings': {
+            'flutter_tts': {
+              'engine': 'flutter_tts',
+              'licenseStatus': 'confirmed',
+            }
+          },
+        }
+      ],
+    });
+
+Future<UnifiedVoiceService> _unifiedVoice() async {
+  final catalog = parseVoiceCatalogString(_voiceCatalogRaw());
+  final kv = <String, String>{};
+  final settings = VoiceSettings(
+    catalog: catalog,
+    readKv: (k) async => kv[k],
+    writeKv: (k, v) async => kv[k] = v,
+  );
+  await settings.init();
+  return UnifiedVoiceService(
+    settings: settings,
+    catalog: catalog,
+    offlinePackReady: () => true,
+    backend: _OkBackend(),
+  );
 }
 
 class _FakeTranscriber implements Transcriber {
@@ -118,9 +198,11 @@ void main() {
     expect(plan.replacement, 'Good evening');
 
     int? passedWith;
+    final uvs = await _unifiedVoice();
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<TtsService>.value(value: TtsService(adapter: _FakeTts())),
+        Provider<UnifiedVoiceService>.value(value: uvs),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -184,9 +266,11 @@ void main() {
     final plan = buildSubstitutionPlan(
         chunk: chunk, sentence: level.sentences.first, allChunks: level.chunks);
 
+    final uvs = await _unifiedVoice();
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<TtsService>.value(value: TtsService(adapter: _FakeTts())),
+        Provider<UnifiedVoiceService>.value(value: uvs),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -252,10 +336,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(900, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
+    final uvs = await _unifiedVoice();
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<TtsService>.value(value: TtsService(adapter: _FakeTts())),
         Provider<ProgressService>.value(value: progress),
+        Provider<UnifiedVoiceService>.value(value: uvs),
       ],
       child: MaterialApp(
         home: Scaffold(

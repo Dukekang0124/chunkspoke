@@ -6,6 +6,7 @@ import '../services/loaders.dart';
 import '../services/chunk_progress.dart';
 import '../services/state_machine.dart';
 import '../services/crash_log.dart';
+import '../services/autonomous_learning.dart';
 import '../services/review_notify.dart';
 import '../services/scene_progression.dart';
 import '../services/license_code.dart' show kFreeLevelCount;
@@ -23,7 +24,15 @@ import '../steps/practice_loop.dart';
 /// 进入时由 PracticeLoop 读取断点，给出「继续 / 从头开始」；✕ 干净返回场景列表。
 class LevelScreen extends StatefulWidget {
   final Level level;
-  const LevelScreen({required this.level, super.key});
+  /// 阶段4 G4：自主学习模式。为 true 时只跳过关卡进度门，完成时不写
+  /// `completedLevels`、不调解锁 kv；块级记录照常落库。默认 false，旧入口不变。
+  final bool autonomous;
+
+  const LevelScreen({
+    required this.level,
+    this.autonomous = false,
+    super.key,
+  });
 
   @override
   State<LevelScreen> createState() => _LevelScreenState();
@@ -46,7 +55,10 @@ class _LevelScreenState extends State<LevelScreen> {
   Future<void> _finish(SessionReport report) async {
     final progress = Provider.of<ProgressService>(context, listen: false);
     final content = Provider.of<ContentPack>(context, listen: false);
-    await progress.markCompleted(widget.level.id);
+    // 阶段4 G4：自主学习不回写关卡完成态，不改任何解锁进度。
+    if (shouldMarkLevelCompleted(autonomous: widget.autonomous)) {
+      await progress.markCompleted(widget.level.id);
+    }
     // 将本关仍未掌握的块放入到期复习队列：写 chunks 表 due_date（与首页到期读取同源）。
     // 去双写：跳过路径已经在练习中落过 scheduleReview，这里只对「仍未掌握且尚未进复习」的块兜底，
     // 避免 sessions 表 scheduleReview 事件翻倍（实测 12 块 → 24 条）。

@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 
 import '../models/content_pack.dart';
 import '../models/listening_article.dart';
+import '../services/cefr_mapping.dart';
 import '../services/chunk_asset.dart';
 import '../services/clip_linkage.dart';
+import '../services/content_filter.dart';
 import '../services/crash_log.dart';
 import '../services/database.dart';
 import '../services/learning_export.dart';
@@ -41,6 +43,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// 「磨耳朵来源」筛选（指令 S §二.3）：只看从收听文章里收进来的块。
   bool _fromListeningOnly = false;
 
+  /// 阶段4 G3：四级 + 学习状态筛选，与层级/功能/来源条件可组合。
+  /// 四级来自 G1；状态只认 ChunkAssetState 真实六态，不造新状态。
+  ProductLevel? _cefrFilter;
+  ChunkAssetState? _assetStateFilter;
+  bool _cefrFilterInitialized = false;
+
   /// 核心库筛选（指令 N §二.3）：层级 T0/T1/T2 + 功能八类。
   String _tierFilter = '全部';
   String _funcFilter = '全部';
@@ -74,6 +82,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<_LibraryData> _load(
       ProgressService p, ContentPack content, ListeningPack pack) async {
+    if (!_cefrFilterInitialized) {
+      // G2：用户水平只做默认预选，用户改过之后刷新不再覆盖。
+      _cefrFilter = p.userCefr;
+      _cefrFilterInitialized = true;
+    }
     final rows = await p.chunkStore.allRows();
     final byKey = {for (final r in rows) r.chunkKey: r};
     final chunks = <Chunk>[];
@@ -180,6 +193,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child:
                   Text('词块库加载失败，请重试', style: TextStyle(color: kTextMuted)));
         }
+        // 闭包内字段不会被提升为非空，先取局部 final 再判空。
+        final cefrFilter = _cefrFilter;
+        final stateFilter = _assetStateFilter;
         final shown = _LibraryData(
           chunks: data.chunks.where((c) {
             if (_fromListeningOnly && !data.sources.containsKey(c.id)) {
@@ -187,6 +203,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
             if (_tierFilter != '全部' && c.tier != _tierFilter) return false;
             if (_funcFilter != '全部' && c.funcCat != _funcFilter) return false;
+            if (cefrFilter != null && !matchesProductLevel(c.cefr, cefrFilter)) {
+              return false;
+            }
+            if (stateFilter != null &&
+                data.rows[c.id]?.assetState != stateFilter) {
+              return false;
+            }
             return true;
           }).toList(),
           rows: data.rows,
@@ -206,6 +229,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
             funcCounts[c.funcCat] = (funcCounts[c.funcCat] ?? 0) + 1;
           }
         }
+        // 阶段4 G3：四级/状态数量都从真实 chunk + row 计算；
+        // 四档数量在已选状态下重算，状态数量在已选等级下重算，保持组合口径。
+        final contentEntries = <ContentEntry>[
+          for (final c in data.chunks)
+            ContentEntry(
+              id: c.id,
+              kind: ContentKind.chunk,
+              rawLevel: c.cefr,
+              assetState: data.rows[c.id]?.assetState,
+            ),
+        ];
+        final cefrCounts = buildContentCounts(
+            contentEntries, ContentFilter(assetState: _assetStateFilter));
+        final stateCounts = buildContentCounts(
+            contentEntries, ContentFilter(level: _cefrFilter));
         final contentIds = {for (final c in data.chunks) c.id};
         final learned = data.rows.values
             .where((r) =>
@@ -248,6 +286,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _cefrChip(null, cefrCounts.total),
+                  for (final lv in productLevels)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _cefrChip(lv, cefrCounts.countFor(lv)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _stateChip(null, stateCounts.total),
+                  for (final s in ChunkAssetState.values)
+                    if (stateCounts.byState.containsKey(s))
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: _stateChip(s, stateCounts.countState(s)),
+                      ),
+                ],
+              ),
             ),
             const SizedBox(height: 8),
             SingleChildScrollView(
@@ -298,6 +365,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ],
         );
       },
+    );
+  }
+
+  /// 阶段4 G3：四级展示档 chip；四级固定，空档如实显示 0。
+  Widget _cefrChip(ProductLevel? level, int count) {
+    final selected = _cefrFilter == level;
+    return PressableScale(
+      scale: 0.94,
+      child: FilterChip(
+        key: Key('library_filter_cefr_${level?.name ?? 'all'}'),
+        label: Text(level == null ? '全部等级' : '${productLabel(level)} $count',
+            style: const TextStyle(fontSize: 12)),
+        selected: selected,
+        onSelected: (_) => setState(() => _cefrFilter = level),
+        showCheckmark: false,
+      ),
+    );
+  }
+
+  /// 学习状态 chip：只列真实存在的 ChunkAssetState，不造新状态。
+  Widget _stateChip(ChunkAssetState? state, int count) {
+    final selected = _assetStateFilter == state;
+    return PressableScale(
+      scale: 0.94,
+      child: FilterChip(
+        key: Key('library_filter_state_${state?.name ?? 'all'}'),
+        label: Text(state == null ? '全部状态' : '${state.label} $count',
+            style: const TextStyle(fontSize: 12)),
+        selected: selected,
+        onSelected: (_) => setState(() => _assetStateFilter = state),
+        showCheckmark: false,
+      ),
     );
   }
 
@@ -749,8 +848,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.volume_up, color: kPrimary, size: 20),
-                onPressed: () => speakOrHint(context,
-                    Provider.of<TtsService>(context, listen: false), c.text),
+                onPressed: () => speakOrHint(context, c.text),
               ),
             ],
           ),

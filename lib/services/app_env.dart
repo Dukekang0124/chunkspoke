@@ -25,6 +25,14 @@ bool resolveTestUnlock({required bool isDev, required bool requested}) {
   return isDev && requested;
 }
 
+/// V1/V3 开发测试音色能力的纯函数判据（独立于商业测试解锁）。
+///
+/// 与 [resolveTestUnlock] 分开，是为了让「开放双音色试听」不需要顺带解锁
+/// 专业版/关卡；prod 恒 false，dev 也必须显式请求。
+bool resolveDevVoiceTest({required bool isDev, required bool requested}) {
+  return isDev && requested;
+}
+
 /// 更新清单地址的纯函数。dev 只返回 dev 清单一条；prod 返回原有三条。
 List<String> resolveUpdateManifestUrls({
   required AppEnv env,
@@ -84,6 +92,13 @@ class AppEnvConfig {
     defaultValue: false,
   );
 
+  /// V1/V3 开发测试音色能力开关：只在 dev flavor + APP_ENV=dev + 显式请求时生效。
+  /// prod 构建另有 Gradle 硬闸（见 android/app/build.gradle.kts）。
+  static const bool devVoiceTestRequested = bool.fromEnvironment(
+    'CS_DEV_VOICE',
+    defaultValue: false,
+  );
+
   // ---- 固定地址 -------------------------------------------------------------
 
   /// 正式包原有三个更新源（顺序与文案均不可变）。
@@ -112,6 +127,11 @@ class AppEnvConfig {
   /// prod 永远 false；dev 也必须显式请求才 true。
   static bool get testUnlockEnabled =>
       resolveTestUnlock(isDev: isDev, requested: testUnlockRequested);
+
+  /// V1/V3 开发测试音色能力：prod 恒 false；dev 需 `--dart-define=CS_DEV_VOICE=true`。
+  /// 与 [testUnlockEnabled] 相互独立，互不连带放开。
+  static bool get devVoiceTestEnabled =>
+      resolveDevVoiceTest(isDev: isDev, requested: devVoiceTestRequested);
 
   static List<String> get updateManifestUrls => resolveUpdateManifestUrls(
         env: env,

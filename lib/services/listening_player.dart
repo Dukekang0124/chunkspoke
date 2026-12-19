@@ -11,6 +11,9 @@ import 'listening_explanation.dart';
 import 'listening_playback.dart';
 import 'listening_store.dart';
 import 'loaders.dart';
+import 'voice/unified_voice_backend.dart';
+import 'voice/unified_voice_service.dart';
+import 'voice/voice_descriptor.dart';
 
 enum ListeningPlayerPhase { idle, preparing, ready, error }
 
@@ -26,12 +29,14 @@ class ListeningPlayerController extends ChangeNotifier {
     required this.progress,
     required this.tts,
     required this.article,
+    this.unifiedVoice,
     ListeningVoice? voice,
     this.content,
     this.loadStates,
     ListeningAudioPipeline? pipeline,
     AudioPlayer? player,
     ListeningPlayback? playback,
+    this.prefetchNext,
   })  : voice = voice ?? tts,
         pipeline = pipeline ?? ListeningAudioPipeline(),
         _player = player ?? AudioPlayer(),
@@ -64,6 +69,7 @@ class ListeningPlayerController extends ChangeNotifier {
 
   final ProgressService progress;
   final TtsService tts;
+  final UnifiedVoiceService? unifiedVoice;
   final ListeningArticle article;
 
   /// 合成音源：默认系统 TTS；dev 预览可切到预生成音频包骨架。
@@ -78,6 +84,9 @@ class ListeningPlayerController extends ChangeNotifier {
   final ListeningAudioPipeline pipeline;
   final ListeningPlayback playback;
   final AudioPlayer _player;
+
+  /// 可选下一句预取（dev S4 在线音源用）：只合成缓存，不播放、不改全局音色。
+  final Future<void> Function(String text, double rate)? prefetchNext;
 
   /// 全局播放位置（跨句毫秒）：页面用 ValueListenableBuilder 订阅，避免整页高频重建。
   final ValueNotifier<int> globalPosition = ValueNotifier<int>(0);
@@ -465,6 +474,41 @@ class ListeningPlayerController extends ChangeNotifier {
     unawaited(_player.play());
   }
 
+  /// F-1：实时朗读主循环的唯一发声入口，统一委托 [UnifiedVoiceService]。
+  ///
+  /// 业务层只传文本与语义 purpose；授权状态、readiness、binding 全部由
+  /// 统一服务的 `_guard()` / `_delegate()` 决定，调用方不自行判断。
+  /// 未装配统一服务时显式失败，绝不回落到旧 [TtsService] 发声（fail-closed）。
+  Future<UnifiedVoiceResult> _speakLiveSentence(String text) {
+    final voice = unifiedVoice;
+    if (voice == null) {
+      return Future.value(UnifiedVoiceResult.failure(
+        UnifiedVoiceErrorCode.backendUnavailable,
+        message: '统一语音服务未装配',
+      ));
+    }
+    return voice.speakAndWait(
+      text,
+      purpose: VoicePurpose.article,
+      levelKey: article.level.key,
+    );
+  }
+
+  /// 实时主循环的下一句预取：与当前句发声并行，只写缓存不播放。
+  ///
+  /// 失败不打断当前句，也不提示（当前句的正式发声路径会给出明确原因）；
+  /// 未装配预取能力时是纯 no-op，prod 旧链行为不变。
+  void _prefetchNextLiveSentence() {
+    final next = prefetchNext;
+    final p = plan;
+    if (next == null || p == null) return;
+    final i = currentIndex + 1;
+    if (i >= p.sentences.length) return;
+    final text = p.sentences[i].text;
+    final rate = speed;
+    unawaited(next(text, rate).catchError((Object _) {}));
+  }
+
   Future<void> _toggleLive() async {
     if (_livePlaying) {
       _stopLive();
@@ -488,13 +532,16 @@ class ListeningPlayerController extends ChangeNotifier {
     _syncPlayback();
     _notify();
     while (token == _liveToken && currentIndex < plan!.sentences.length) {
-      final ok = await tts.speakAndWait(plan!.sentences[currentIndex].text);
+      // 当前句播放期间并行合成下一句，消除实时降级的句间网络等待。
+      _prefetchNextLiveSentence();
+      final result = await _speakLiveSentence(plan!.sentences[currentIndex].text);
       if (token != _liveToken) return;
-      if (!ok) {
+      if (!result.ok) {
         _livePlaying = false;
         _stopCounting();
         _syncPlayback();
-        onNotice?.call('实时朗读失败，请检查系统语音引擎');
+        onNotice?.call(
+            '实时朗读失败：${result.message ?? result.errorCode.name}');
         _notify();
         return;
       }
@@ -535,7 +582,14 @@ class ListeningPlayerController extends ChangeNotifier {
     _liveToken++;
     _livePlaying = false;
     _syncPlayback();
-    unawaited(tts.stop());
+    unawaited(_stopLiveVoice());
+  }
+
+  /// F-1：实时循环停止 / 页面退出统一委托统一服务的 stop；
+  /// 旧引擎仍可能被 WAV 管线与 init 持有句柄，补一次幂等 stop 保证释放。
+  Future<void> _stopLiveVoice() async {
+    await unifiedVoice?.stop();
+    await tts.stop();
   }
 
   Future<void> next() async {
@@ -1018,7 +1072,7 @@ class ListeningPlayerController extends ChangeNotifier {
         'exit': true,
       });
     }
-    unawaited(tts.stop());
+    unawaited(_stopLiveVoice());
     _indexSub?.cancel();
     _posSub?.cancel();
     _stateSub?.cancel();

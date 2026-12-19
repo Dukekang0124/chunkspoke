@@ -27,6 +27,10 @@ import 'services/learning_export.dart';
 import 'services/learning_flow.dart';
 import 'services/loaders.dart';
 import 'services/speech.dart';
+import 'services/voice/unified_voice_backend.dart';
+import 'services/voice/unified_voice_service.dart';
+import 'services/voice/voice_catalog.dart';
+import 'services/voice/voice_settings.dart';
 import 'services/state_machine.dart';
 import 'services/vosk_engine.dart';
 import 'steps/free_use_step.dart';
@@ -147,6 +151,33 @@ Future<void> main() async {
     try {
       await tts.init().timeout(const Duration(seconds: 10));
     } catch (_) {}
+    // 统一语音装配与 main.dart 同源：语义 ID / 授权门禁 / readiness 均由统一服务决定。
+    // E2E 不注入高清包，offlinePackReady 也不硬编码 true —— 压测不制造假可用状态。
+    final voiceCatalog = await VoiceCatalog.load();
+    final voiceSettings = VoiceSettings(
+      catalog: voiceCatalog,
+      readKv: (k) => progress.database.getKv(k),
+      writeKv: (k, v) => progress.database.setKv(k, v),
+      readAllKv: () => progress.database.getAllKv(),
+      onEvent: (e, p) => progress.logEvent(e, p),
+    );
+    await voiceSettings.init();
+    // 阶段3：语速策略与 main.dart 同源装配（全局轴 + 场景轴）。
+    // 否则 E2E 里 resolveRate 恒回落到 1.0，测过也证明不了设置改档生效。
+    final voiceRatePolicy = VoiceRatePolicy(
+      globalFactor: () => progress.ttsSpeed.factor,
+      scenarioFactor: (levelKey) => levelKey == null
+          ? null
+          : progress.listening.speedOverrideFor(levelKey),
+    );
+    final unifiedVoice = UnifiedVoiceService(
+      settings: voiceSettings,
+      catalog: voiceCatalog,
+      offlinePackReady: () => false,
+      onEvent: (e, p) => progress.logEvent(e, p),
+      backend: LegacyVoiceBackend(tts: tts),
+      ratePolicy: voiceRatePolicy,
+    );
     final level = content.levels
         .firstWhere((l) => l.id == levelId, orElse: () => content.levels.first);
     if (resetChunks) {
@@ -244,6 +275,9 @@ Future<void> main() async {
             Provider<ProgressService>.value(value: progress),
             Provider<ContentPack>.value(value: content),
             Provider<TtsService>.value(value: tts),
+            Provider<VoiceCatalog>.value(value: voiceCatalog),
+            Provider<UnifiedVoiceService>.value(value: unifiedVoice),
+            ChangeNotifierProvider<VoiceSettings>.value(value: voiceSettings),
           ],
           child: RepaintBoundary(
             key: e2eRootKey,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/cefr_mapping.dart';
 import '../services/loaders.dart';
 import '../ui/theme.dart';
 import '../ui/motion.dart';
@@ -19,7 +20,21 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pc = PageController();
   int _page = 0;
-  static const int _last = 2;
+  static const int _last = 3;
+  /// 阶段4 G2：本屏选择的英语水平。只在用户主动点选时落 kv，
+  /// 跳过/不选择不写任何值，也不改变已有偏好。
+  ProductLevel? _selectedCefr;
+
+  Future<void> _selectCefr(ProductLevel? level) async {
+    final p = Provider.of<ProgressService>(context, listen: false);
+    setState(() => _selectedCefr = level);
+    if (level == null) {
+      await p.clearUserCefr();
+      return;
+    }
+    await p.setUserCefr(level);
+    await p.logEvent('user_cefr_selected', {'level': productLevelKey(level)});
+  }
 
   Future<void> _goNext(bool finished) async {
     final p = Provider.of<ProgressService>(context, listen: false);
@@ -56,24 +71,33 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               child: PageView(
                 controller: _pc,
                 onPageChanged: (i) => setState(() => _page = i),
-                children: const [
-                  _Page(
+                children: [
+                  const _Page(
                     emoji: '🧩',
                     title: '还在一个单词一个单词地背？',
                     subtitle: '背了 1000 个单词，开口还是不会说？',
                     visual: _ScatterVisual(),
                   ),
-                  _Page(
+                  const _Page(
                     emoji: '🔗',
                     title: 'ChunkSpoke 教你「词块」学习法',
                     subtitle: '像母语者一样，一次掌握一整串表达，直接开口说句子',
                     visual: _SentenceVisual(),
                   ),
-                  _Page(
+                  const _Page(
                     emoji: '🚀',
                     title: '每天 5 分钟，从跟读到造句',
                     subtitle: '学完词块 → 自由组合 → 真正开口',
                     visual: _RocketVisual(),
+                  ),
+                  _Page(
+                    emoji: '🎯',
+                    title: '你现在大概在什么水平？',
+                    subtitle: '只用于推荐内容，随时可以在设置里改；也可以先不选。',
+                    visual: _LevelChoiceVisual(
+                      selected: _selectedCefr,
+                      onSelect: _selectCefr,
+                    ),
                   ),
                 ],
               ),
@@ -261,4 +285,37 @@ class _RocketVisual extends StatelessWidget {
         child: const Center(
             child: Text('🚀', style: TextStyle(fontSize: 48))),
       );
+}
+
+/// 屏4（阶段4 G2）：产品四级水平选择。四级来自 G1 单源，不在此写死档位。
+/// 「先不选」是显式清空偏好，不是第五档，也不阻挡进入学习。
+class _LevelChoiceVisual extends StatelessWidget {
+  final ProductLevel? selected;
+  final ValueChanged<ProductLevel?> onSelect;
+  const _LevelChoiceVisual({required this.selected, required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (final level in productLevels)
+          ChoiceChip(
+            label: Text(productLabel(level)),
+            selected: selected == level,
+            selectedColor: kPrimary.withValues(alpha: 0.25),
+            side: BorderSide(color: selected == level ? kPrimary : kBorderStrong),
+            onSelected: (_) => onSelect(level),
+          ),
+        ChoiceChip(
+          label: const Text('先不选'),
+          selected: selected == null,
+          side: BorderSide(color: selected == null ? kPrimary : kBorderStrong),
+          onSelected: (_) => onSelect(null),
+        ),
+      ],
+    );
+  }
 }

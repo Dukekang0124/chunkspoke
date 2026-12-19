@@ -47,6 +47,26 @@
           "note": "现有离线 Piper 音色仅为技术承载候选，未映射为 V3 正式 Voice ID。"
         }
       }
+    },
+    {
+      "id": "piper_kristin_female",
+      "label": "Kristin 女声（离线）",
+      "gender": "female",
+      "status": "active",
+      "description": "离线美式女声；LibriVox 公有领域录音从零训练（Piper en_US-kristin-medium），发音包按需下载，不随安装包分发。",
+      "license": {
+        "status": "confirmed",
+        "source": "Piper 官方 COMMERCIAL_USE.md（en_US-kristin-medium | Public domain）+ 官方 MODEL_CARD en_US/kristin/medium（License: public domain；Trained from scratch）",
+        "note": "训练数据集 LibriVox 公有领域；从零训练，训练链无 lessac/受限语料（2026-12-18 复核，证据见 ChunkSpoke-正式上线执行-2026-12-18）。Piper 引擎 MIT；sherpa-onnx Apache-2.0；eSpeak NG GPL-3.0-or-later 由 NOTICE/SOURCE-OFFER 履约。"
+      },
+      "bindings": {
+        "piper_vits": {
+          "engine": "piper_vits",
+          "licenseStatus": "confirmed",
+          "modelId": "kristin-medium-1",
+          "note": "离线 VITS 发音包 hd-voice-piper-en-us-kristin-medium（modelVersion=kristin-medium-1），与 version.json voiceModel.voices 同源，按需下载。"
+        }
+      }
     }
   ]
 }

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/clip_linkage.dart';
 import '../services/loaders.dart';
 import '../ui/theme.dart';
+import '../ui/feedback.dart';
 
 /// 词块联动 · 磨耳朵：把「我的词块」按 词块×2 → 原句×1 的顺序念一遍。
 ///
@@ -72,7 +73,7 @@ class _ClipChunkListeningScreenState extends State<ClipChunkListeningScreen> {
     });
     while (mounted && token == _runToken && _playing) {
       final item = _queue[_index];
-      final ok = await tts.speakAndWait(item.speak);
+      final ok = await speakAndWaitUnified(context, item.speak);
       if (!mounted || token != _runToken || !_playing) return;
       if (!ok) {
         setState(() => _playing = false);

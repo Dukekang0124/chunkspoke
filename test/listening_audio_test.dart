@@ -43,6 +43,9 @@ class _FakeVoice implements ListeningVoice {
   final List<double> rates = [];
 
   @override
+  String get fileExtension => 'wav';
+
+  @override
   String get voiceKey => hdKey;
 
   @override

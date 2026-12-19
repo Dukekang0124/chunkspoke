@@ -49,9 +49,12 @@ class VoiceRatePolicy {
 bool _validFactor(double? v) =>
     v != null && v.isFinite && v > 0 && v <= 4.0;
 
-/// 纯函数：统一解析全局轴 / 场景轴 / 显式覆盖的优先级。
+/// 纯函数：统一解析全局轴 / 场景轴 / 显式覆盖的优先级（D10 双轴契约）。
 ///
-/// 优先级：显式覆盖 > 场景轴（仅 article/listeningPick）> 全局轴 > 默认 1.0。
+/// 优先级：显式覆盖 > 场景轴（仅 article/preGenerated）> 全局轴 > 默认 1.0。
+/// - `audition` 固定标准试听速率，不污染用户档位（S1-A 决策 §6.3 D10）。
+/// - `listeningPick` 按 `ttsSpeed` 全局轴派生，不读内容轴（同上）；
+///   听辨 UI 的三档变速是 `listenRates(scale:)` 的教学相对差异，不是第二套配置。
 /// 非法显式值不污染全局值，回落默认档。
 VoiceRateIntent resolveVoiceRate({
   required VoicePurpose purpose,
@@ -59,6 +62,13 @@ VoiceRateIntent resolveVoiceRate({
   double? scenarioFactor,
   double? explicitFactor,
 }) {
+  if (purpose == VoicePurpose.audition) {
+    return const VoiceRateIntent(
+      rate: 1.0,
+      purpose: VoicePurpose.audition,
+      source: VoiceRateSource.fallback,
+    );
+  }
   if (_validFactor(explicitFactor)) {
     return VoiceRateIntent(
       rate: explicitFactor,
@@ -67,7 +77,6 @@ VoiceRateIntent resolveVoiceRate({
     );
   }
   final sceneAxis = purpose == VoicePurpose.article ||
-      purpose == VoicePurpose.listeningPick ||
       purpose == VoicePurpose.preGenerated;
   if (sceneAxis && _validFactor(scenarioFactor)) {
     return VoiceRateIntent(
@@ -98,7 +107,9 @@ class UnifiedVoiceService {
     void Function(String event, Map<String, dynamic> params)? onEvent,
     UnifiedVoiceBackend? backend,
     VoiceRatePolicy? ratePolicy,
+    bool Function()? resourceFailed,
   })  : _offlinePackReady = offlinePackReady,
+        _resourceFailed = resourceFailed,
         _onEvent = onEvent,
         _backend = backend,
         _ratePolicy = ratePolicy;
@@ -106,6 +117,7 @@ class UnifiedVoiceService {
   final VoiceSettings settings;
   final VoiceCatalog catalog;
   final bool Function() _offlinePackReady;
+  final bool Function()? _resourceFailed;
   final void Function(String event, Map<String, dynamic> params)? _onEvent;
   final UnifiedVoiceBackend? _backend;
   final VoiceRatePolicy? _ratePolicy;
@@ -139,9 +151,14 @@ class UnifiedVoiceService {
   /// 当前音色是否可进入正式分发（G1/G3 未关闭时为 false）。
   bool get isProductionEligible => settings.activeIsProductionEligible;
 
+  /// 当前音色是否走「dev 开发测试音色能力」通路。
+  /// 这只是一次显式标记，不改变正式授权状态，也不放宽资源闸门。
+  bool get devTestVoiceActive => settings.devTestVoiceAllowed(activeVoiceId);
+
   /// 统一 readiness 查询：不静默降级，只返回状态。
   VoiceReadiness get readiness => settings.readinessFor(
         offlinePackReady: _offlinePackReady(),
+        resourceFailed: _resourceFailed?.call() ?? false,
       );
 
   /// 当前音色是否具备可播放条件。
@@ -157,6 +174,11 @@ class UnifiedVoiceService {
     }
     return VoiceRateIntent(rate: rate, purpose: purpose);
   }
+
+  /// 用户全局朗读偏好倍率（`ttsSpeed`，D10 全局轴）；未装配策略时默认 1.0。
+  ///
+  /// 供听辨等「以全局档位为教学相对差异基准」的调用方读取，避免它们绕过统一入口直读旧 TTS。
+  double get globalRateFactor => _ratePolicy?.globalFactor.call() ?? 1.0;
 
   /// D10 真实解析：把全局轴和场景轴合成为本次调用的倍率。
   VoiceRateIntent resolveRate(
@@ -208,14 +230,18 @@ class UnifiedVoiceService {
         semanticVoiceKey: semanticVoiceKey,
       );
     }
-    if (!v.license.isConfirmed) {
+    // 只有「dev 开发测试音色能力」显式开启且命中白名单时，才跳过授权/status 两道；
+    // 这不是把 pending 伪装成 confirmed，正式目录与发版闸一字未改，prod 恒不走此路。
+    // 资源闸（canSpeak / bindings / 完整性）在下方照旧执行。
+    final devTestVoice = settings.devTestVoiceAllowed(v.id);
+    if (!v.license.isConfirmed && !devTestVoice) {
       return UnifiedVoiceResult.failure(
         UnifiedVoiceErrorCode.pendingLicense,
         message: '该音色授权尚未确认，暂不可播放',
         semanticVoiceKey: semanticVoiceKey,
       );
     }
-    if (v.status != 'active') {
+    if (v.status != 'active' && !devTestVoice) {
       return UnifiedVoiceResult.failure(
         UnifiedVoiceErrorCode.unsupportedVoice,
         message: '该音色尚未启用',
@@ -223,11 +249,18 @@ class UnifiedVoiceService {
       );
     }
     if (!canSpeak) {
+      // 资源缺失 / 校验失败 / 无引擎绑定是三种不同的用户处置路径，
+      // 不能共用一个「资源不可用」把真实状态糊掉；授权状态已在上面单独拦截。
+      final r = readiness;
+      final message = switch (r) {
+        VoiceReadiness.needsDownload => '音色资源尚未下载',
+        VoiceReadiness.failed => '音色资源校验失败，请重新下载',
+        VoiceReadiness.unsupported => '当前音色没有可用引擎绑定',
+        VoiceReadiness.ready => '音色资源不可用',
+      };
       return UnifiedVoiceResult.failure(
         UnifiedVoiceErrorCode.resourceUnavailable,
-        message: readiness == VoiceReadiness.needsDownload
-            ? '音色资源尚未下载'
-            : '音色资源不可用',
+        message: message,
         semanticVoiceKey: semanticVoiceKey,
       );
     }
@@ -236,7 +269,9 @@ class UnifiedVoiceService {
 
   Future<UnifiedVoiceResult> _delegate(
     String text,
-    Future<UnifiedVoiceResult> Function(UnifiedVoiceBackend backend) call, {
+    Future<UnifiedVoiceResult> Function(
+            UnifiedVoiceBackend backend, VoiceRateIntent intent)
+        call, {
     required VoicePurpose purpose,
     required double? explicitFactor,
     required String? levelKey,
@@ -272,7 +307,8 @@ class UnifiedVoiceService {
       return _lastResult;
     }
     try {
-      _lastResult = await call(backend);
+      // 阶段3：统一计算结果必须真正进入播放调用，不能只停留在埋点的 rateSource。
+      _lastResult = await call(backend, intent);
     } catch (e) {
       _lastResult = UnifiedVoiceResult.failure(
         UnifiedVoiceErrorCode.backendFailure,
@@ -285,8 +321,13 @@ class UnifiedVoiceService {
       'semanticKey': semanticVoiceKey,
       'purpose': purpose.name,
       'rateSource': intent.source.name,
+      // 阶段3：把实际下发到 Backend 的倍率一起记下，便于核对
+      // 「计算结果 = 实际播放参数」，而不是只有来源名。
+      'rate': intent.rate,
       'success': _lastResult.ok,
       'error': _lastResult.errorCode.name,
+      // 显式标记本次发声走 dev 测试承载，便于与正式授权发声分口径审计。
+      'devTestVoice': devTestVoiceActive,
     });
     return _lastResult;
   }
@@ -300,11 +341,11 @@ class UnifiedVoiceService {
   }) {
     return _delegate(
       text,
-      (b) => b.speak(
+      (b, intent) => b.speak(
         text,
         binding: bindingFor(purpose),
         semanticVoiceKey: semanticVoiceKey,
-        rateFactor: rate,
+        rateFactor: intent.rate,
       ),
       purpose: purpose,
       explicitFactor: rate,
@@ -320,11 +361,11 @@ class UnifiedVoiceService {
   }) {
     return _delegate(
       text,
-      (b) => b.speakAndWait(
+      (b, intent) => b.speakAndWait(
         text,
         binding: bindingFor(purpose),
         semanticVoiceKey: semanticVoiceKey,
-        rateFactor: resolveRate(purpose, levelKey: levelKey).rate,
+        rateFactor: intent.rate,
       ),
       purpose: purpose,
       explicitFactor: null,
@@ -342,12 +383,12 @@ class UnifiedVoiceService {
   }) {
     return _delegate(
       text,
-      (b) => b.synthesizeToFile(
+      (b, intent) => b.synthesizeToFile(
         text,
         fullPath,
         binding: bindingFor(purpose),
         semanticVoiceKey: semanticVoiceKey,
-        rateFactor: rate ?? resolveRate(purpose, levelKey: levelKey).rate,
+        rateFactor: intent.rate,
       ),
       purpose: purpose,
       explicitFactor: rate,
@@ -356,7 +397,14 @@ class UnifiedVoiceService {
   }
 
   /// 设置页唯一入口：写全局语义 ID，不直接碰供应商 ID。
-  Future<bool> selectVoice(String id) => settings.setActiveVoiceId(id);
+  ///
+  /// [requireEligible] 默认 false 保持迁移/测试兼容；用户主动切换必须传 true，
+  /// 由 [VoiceSettings.setActiveVoiceId] 做配置层资格兜底（不依赖 UI 禁用）。
+  Future<bool> selectVoice(String id, {bool requireEligible = false}) =>
+      settings.setActiveVoiceId(id, requireEligible: requireEligible);
+
+  /// 目标音色不可选的显式原因（供 UI/对话框复用，避免多处猜测状态）。
+  String? voiceSelectionIssue(String id) => settings.selectionIssue(id);
 
   Future<void> stop() async {
     await _backend?.stop();

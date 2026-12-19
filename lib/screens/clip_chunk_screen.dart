@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/clip_linkage.dart';
 import '../services/loaders.dart';
 import '../ui/theme.dart';
+import '../ui/feedback.dart';
 import 'clip_chunk_listening_screen.dart';
 
 /// 我的词块：从「我的英语本」的英文句子里自动整理的词块归档。
@@ -51,7 +52,7 @@ class _ClipChunkScreenState extends State<ClipChunkScreen> {
 
   Future<void> _preview(String text) async {
     final tts = Provider.of<TtsService>(context, listen: false);
-    final ok = await tts.speakAndWait(text);
+    final ok = await speakAndWaitUnified(context, text);
     if (!mounted) return;
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(

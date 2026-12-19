@@ -181,8 +181,7 @@ class _ReviewItem extends StatelessWidget {
             ),
             IconButton(
               icon: Icon(Icons.volume_up, color: kPrimary),
-              onPressed: () => speakOrHint(context,
-                  Provider.of<TtsService>(context, listen: false), chunk.text),
+              onPressed: () => speakOrHint(context, chunk.text),
             ),
           ],
         ),

@@ -5,12 +5,12 @@ import 'package:provider/provider.dart';
 
 import '../models/content_pack.dart';
 import '../services/asr_budget.dart';
-import '../services/loaders.dart';
 import '../services/pronunciation_score.dart';
 import '../services/recording.dart';
 import '../services/speech.dart';
 import '../ui/pron_result_card.dart';
 import '../ui/theme.dart';
+import '../ui/feedback.dart';
 
 /// 发音评测（1.5.9）：选句 → 跟读 → 本地引擎打分 → 逐词三档 + 整体分。
 /// 能力型免费，纯本地（Vosk 离线识别），不联网、不落库、不计入掌握度。
@@ -53,7 +53,7 @@ class _PronunciationScreenState extends State<PronunciationScreen> {
   Future<void> _speakDemo() async {
     final s = _selected;
     if (s == null) return;
-    await Provider.of<TtsService>(context, listen: false).speak(s.text);
+    await speakUnified(context, s.text);
   }
 
   Future<void> _toggle() async {
@@ -85,7 +85,7 @@ class _PronunciationScreenState extends State<PronunciationScreen> {
       _ready = true;
     }
     // 防回声自吞：先停掉朗读/回放。
-    await Provider.of<TtsService>(context, listen: false).stop();
+    await stopUnified(context);
     await _rec.stopPlay();
     final path = await _rec.start();
     if (!mounted) return;

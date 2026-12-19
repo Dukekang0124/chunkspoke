@@ -415,6 +415,45 @@ class HdVoiceService extends ChangeNotifier
     }
   }
 
+  /// 顺序朗读：读完这一句才算结束（磨耳朵实时降级等「读完再下一句」的调用方用）。
+  ///
+  /// 原生播放通道起播即返回，这里按合成样本时长等待播放结束；被 [stop] / 新朗读
+  /// 打断（token 变化）或对象销毁时立刻返回 false，不空转、不误报成功。
+  Future<bool> speakAndWait(String text, {double? speed}) async {
+    if (!active) return false;
+    final t = text.trim();
+    if (t.isEmpty) return false;
+    final token = ++_speakToken;
+    try {
+      await _player.stop();
+      if (!await _ensureEngine()) return false;
+      final audio = await _synth.synthesize(t, speed: speed ?? VoiceSpeed.hdNormal);
+      if (token != _speakToken || _disposed) return false;
+      final dir = await _cache();
+      final f = File(p.join(dir.path, 'last.wav'));
+      await writeWavFile(f, audio.samples, audio.sampleRate);
+      if (token != _speakToken || _disposed) return false;
+      await _player.playWav(f.path);
+      if (token != _speakToken || _disposed) return false;
+      final totalMs = audio.sampleRate <= 0
+          ? 0
+          : (audio.samples.length * 1000 / audio.sampleRate).round();
+      var waited = 0;
+      while (waited < totalMs && token == _speakToken && !_disposed) {
+        final left = totalMs - waited;
+        final step = left < 50 ? left : 50;
+        await Future<void>.delayed(Duration(milliseconds: step));
+        waited += step;
+      }
+      return token == _speakToken && !_disposed;
+    } catch (e) {
+      debugPrint('[hd-voice] speakAndWait failed: $e');
+      _errorById[_activeId ?? ''] = '高清发音暂不可用，已切回系统发音';
+      _notify();
+      return false;
+    }
+  }
+
   /// 离线合成到指定 WAV（浸泡层缓存管线）。不占播放通道，不动 speakToken。
   @override
   Future<bool> synthesizeToFile(String text, String fullPath,
@@ -485,7 +524,12 @@ class HdVoiceService extends ChangeNotifier
           try {
             await _persistVoiceId?.call(id);
           } catch (_) {}
-          _emit('hd_voice_fallback', {'voice': id});
+          _emit('hd_voice_fallback', {
+            'voice': id,
+            // 阶段2-2：这是真实发生了音色改写，显式标记供埋点/用户告知，
+            // 不把它伪装成「正常初始化」。
+            'userVoiceOverridden': true,
+          });
         }
         _notify();
         return true;

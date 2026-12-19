@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../services/loaders.dart';
+import '../services/app_env.dart';
 import '../services/user_package_store.dart';
+import '../services/voice/dev_voice_test.dart';
+import '../services/voice/s4_voice_service.dart';
+import '../services/voice/unified_voice_service.dart';
 import '../ui/theme.dart';
+import '../ui/feedback.dart';
 import 'user_package_detail_screen.dart';
 
 /// ASR-234：磨耳朵 ↔「我的英语本」的最小诚实桥接。
@@ -32,7 +38,8 @@ class _UserModuleListeningScreenState extends State<UserModuleListeningScreen> {
       _ListenLine(text: e.sentenceSourceText ?? e.front, back: e.back),
   ];
 
-  TtsService? _tts;
+  /// 统一语音入口；未装配（老测试/隔离页面）时只做 no-op，不回落旧 TTS。
+  UnifiedVoiceService? _voice;
   int _index = 0;
   bool _playing = false;
   bool _finished = false;
@@ -43,13 +50,32 @@ class _UserModuleListeningScreenState extends State<UserModuleListeningScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _tts ??= Provider.of<TtsService>(context, listen: false);
+    _voice ??= () {
+      try {
+        return Provider.of<UnifiedVoiceService>(context, listen: false);
+      } catch (_) {
+        return null;
+      }
+    }();
+  }
+
+  /// dev S4：当前句播放前并行预合成下一句，只写缓存、不播放、不改全局音色。
+  void _prefetchNext() {
+    if (!AppEnvConfig.devVoiceTestEnabled || !mounted) return;
+    final uv = _voice;
+    if (uv == null || _index + 1 >= _lines.length) return;
+    final target = devS4VoiceFor(uv.activeVoiceId);
+    final service = s4VoiceFromContext(context);
+    if (target == null || service == null) return;
+    unawaited(service
+        .prefetch(target, _lines[_index + 1].text, rateFactor: 1.0)
+        .catchError((Object _) {}));
   }
 
   @override
   void dispose() {
     _runToken++;
-    _tts?.stop();
+    unawaited(_voice?.stop());
     super.dispose();
   }
 
@@ -58,8 +84,6 @@ class _UserModuleListeningScreenState extends State<UserModuleListeningScreen> {
 
   Future<void> _play() async {
     if (_playing || _lines.isEmpty) return;
-    final tts = _tts;
-    if (tts == null) return;
     final token = ++_runToken;
     setState(() {
       _playing = true;
@@ -69,7 +93,8 @@ class _UserModuleListeningScreenState extends State<UserModuleListeningScreen> {
     while (mounted && token == _runToken && _playing) {
       final line = _lines[_index];
       if (line.text.trim().isNotEmpty) {
-        final ok = await tts.speakAndWait(line.text);
+        _prefetchNext();
+        final ok = await speakAndWaitUnified(context, line.text);
         if (!mounted || token != _runToken || !_playing) return;
         if (!ok) {
           setState(() => _playing = false);
@@ -94,7 +119,7 @@ class _UserModuleListeningScreenState extends State<UserModuleListeningScreen> {
   Future<void> _pause() async {
     _runToken++;
     if (mounted) setState(() => _playing = false);
-    await _tts?.stop();
+    await _voice?.stop();
   }
 
   Future<void> _jump(int i) async {

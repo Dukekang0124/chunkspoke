@@ -1,19 +1,46 @@
-ChunkSpoke HD voice pack — ljspeech-medium-2
-============================================
+ChunkSpoke HD voice packs — 组件与许可声明
+=========================================
 
+本应用可下载两个离线发音包。发音包不随安装包分发，按需从发布仓库下载；
+Piper 官方要求「发布音色时随附其 MODEL_CARD」，因此 kristin 音色的模型卡
+随 APK 一同提供：assets/legal/MODEL_CARD-kristin-medium.txt。
+
+------------------------------------------------------------------
+1) hd-voice-piper-en-us-kristin-medium（模型版本 kristin-medium-1）
+   —— 当前唯一进入正式产品目录的离线音色（语义音色 piper_kristin_female）
+------------------------------------------------------------------
+Model: vits-piper-en_US-kristin-medium（Piper，22 050 Hz 单声道）
+  上游模型卡（授权依据）：
+    https://huggingface.co/rhasspy/piper-voices  en/en_US/kristin/medium/MODEL_CARD
+  本包模型来源（其 MODEL_CARD 与上游逐字一致，见 MODEL_CARD-kristin-medium.txt）：
+    https://huggingface.co/csukuangfj/vits-piper-en_US-kristin-medium
+  数据集：LibriVox（https://librivox.org），License: public domain；
+          Trained from scratch（训练链无 lessac / 受限语料）
+  商业使用：Piper 官方 COMMERCIAL_USE.md 将其列在
+          "Voices trained from scratch — en_US-kristin-medium | Public domain"。
+  Piper 引擎：MIT；sherpa-onnx：Apache-2.0；本机推理引擎：sherpa-onnx 1.13.8。
+  署名/声明义务：公有领域数据集不要求署名；随 APK 保留 MODEL_CARD 与本声明。
+
+------------------------------------------------------------------
+2) hd-voice-piper-en-us-medium（模型版本 ljspeech-medium-2）
+   —— 历史兼容音色，未进入正式音色目录
+------------------------------------------------------------------
 Model: vits-piper-en_US-ljspeech-medium
   Source: https://huggingface.co/csukuangfj/vits-piper-en_US-ljspeech-medium
   Voice: en-US female, 22050 Hz
   Model card / license: see the Source URL above
   Piper: MIT；sherpa-onnx: Apache-2.0；LJSpeech dataset: public domain
 
+------------------------------------------------------------------
+eSpeak NG（两个发音包共用）
+------------------------------------------------------------------
 espeak-ng-data / eSpeak NG
-  eSpeak NG runtime data in this pack and eSpeak NG code statically linked
+  eSpeak NG runtime data in each pack and eSpeak NG code statically linked
   into the APK's libsherpa-onnx-c-api.so are licensed GPL-3.0-or-later.
   Full license text: LICENSE-GPLv3.txt (same directory).
   Written offer for corresponding source: SOURCE-OFFER.txt (same directory).
   Upstream source: https://github.com/espeak-ng/espeak-ng
 
-This pack is distributed as separate data for the ChunkSpoke application.
+These packs are distributed as separate data for the ChunkSpoke application.
 See SOURCE-OFFER.txt for the GPLv3 corresponding-source offer covering both
-this pack and the APK binary.
+the packs and the APK binary.

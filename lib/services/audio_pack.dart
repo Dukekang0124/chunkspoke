@@ -369,6 +369,9 @@ class PackagedListeningVoice implements ListeningVoice {
   bool get preferHd => _manifest != null;
 
   @override
+  String get fileExtension => 'wav';
+
+  @override
   String get voiceKey => 'packaged:${_manifest?.packVersion ?? 'none'}';
 
   @override

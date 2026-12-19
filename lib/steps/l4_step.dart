@@ -13,6 +13,7 @@ import '../services/speech.dart';
 import '../services/vosk_engine.dart' show EngineState, VoskResult;
 import '../services/state_machine.dart';
 import '../services/speech_judge.dart';
+import '../services/voice/unified_voice_service.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/feedback.dart';
@@ -167,7 +168,15 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
 
   ProgressService get _p =>
       Provider.of<ProgressService>(context, listen: false);
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
+
+  /// 统一语音入口（全局音色唯一来源）；未装配时为 null → 按不可朗读兜底。
+  UnifiedVoiceService? get _voice {
+    try {
+      return Provider.of<UnifiedVoiceService>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// B5：生产路径不传词表（全模型）；这里的短语只服务 E2E 脚本化识别。
   List<String> get _phrases => <String>{
@@ -225,12 +234,11 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
         });
       }
     });
-    final tts = Provider.of<TtsService>(context, listen: false);
-    _ttsMissing = !tts.available;
+    _ttsMissing = !(_voice?.canSpeak ?? false);
     // 只订阅真实离线引擎：模型在后台下载完成后，本屏自动切回语音识别。
     _engineState = _speech.engine?.stateListenable;
     _engineState?.addListener(_onEngineState);
-    tts.speak(widget.targetText);
+    unawaited(speakUnified(context, widget.targetText));
   }
 
   void _onEngineState() {
@@ -293,7 +301,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     _level = 0;
     _levelActive = false;
     _listenStart = null;
-    Provider.of<TtsService>(context, listen: false).speak(widget.targetText);
+    unawaited(speakUnified(context, widget.targetText));
   }
 
   Future<void> _loadEngine() async {
@@ -307,12 +315,13 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
   }
 
   /// 朗读不可用时用户可手动复检：恢复后立刻补读目标句。
+  ///
+  /// 只通过统一入口判可播（不再绕过全局设置直读系统 TTS 引擎状态）。
   Future<void> _retryTts() async {
-    final tts = Provider.of<TtsService>(context, listen: false);
-    await tts.recheck();
+    final can = _voice?.canSpeak ?? false;
     if (!mounted) return;
-    setState(() => _ttsMissing = !tts.available);
-    if (tts.available) tts.speak(widget.targetText);
+    setState(() => _ttsMissing = !can);
+    if (can) unawaited(speakUnified(context, widget.targetText));
   }
 
   @override
@@ -402,8 +411,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               return OutlinedButton(
                 onPressed: _speakBlocked
                     ? null
-                    : () => speakOrHint(context,
-                        Provider.of<TtsService>(context, listen: false), w),
+                    : () => speakOrHint(context, w),
                 child: Text(w, style: TextStyle(color: kPrimary)),
               );
             }).toList(),
@@ -456,7 +464,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
     _levelActive = false;
     setState(() => _level = 0);
     // 防回声自吞：录音开始前先停掉 TTS / 本地回放。
-    await _tts.stop();
+    await stopUnified(context);
     await _rec.stopPlay();
     final path = await _rec.start();
     if (path == null) {
@@ -1155,10 +1163,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
           TextButton(
             onPressed: _speakBlocked
                 ? null
-                : () => speakOrHint(
-                    context,
-                    Provider.of<TtsService>(context, listen: false),
-                    widget.targetText),
+                : () => speakOrHint(context, widget.targetText),
             child: Text('🔊 听标准发音',
                 style: TextStyle(color: kPrimary, fontSize: 13)),
           ),
@@ -1255,10 +1260,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
               textAlign: TextAlign.center),
           if (!_ttsMissing)
             TextButton(
-              onPressed: () => speakOrHint(
-                  context,
-                  Provider.of<TtsService>(context, listen: false),
-                  widget.targetText),
+              onPressed: () => speakOrHint(context, widget.targetText),
               child: Text('🔊 听标准发音', style: TextStyle(color: kPrimary)),
             ),
           const SizedBox(height: 10),
@@ -1287,10 +1289,7 @@ class _L4StepState extends State<L4Step> with SingleTickerProviderStateMixin {
         TextButton(
           onPressed: _speakBlocked
               ? null
-              : () => speakOrHint(
-                  context,
-                  Provider.of<TtsService>(context, listen: false),
-                  widget.targetText),
+              : () => speakOrHint(context, widget.targetText),
           child: Text('🔊 揭目标句', style: TextStyle(color: kPrimary)),
         ),
         const SizedBox(height: 6),

@@ -41,16 +41,25 @@ class VoiceSettings extends ChangeNotifier {
     required Future<void> Function(String key, String value) writeKv,
     Future<Map<String, String>> Function()? readAllKv,
     void Function(String event, Map<String, dynamic> params)? onEvent,
+    bool devVoiceTestEnabled = false,
+    Set<String> devVoiceTestIds = const <String>{},
   })  : _readKv = readKv,
         _writeKv = writeKv,
         _readAllKv = readAllKv,
-        _onEvent = onEvent;
+        _onEvent = onEvent,
+        _devVoiceTestEnabled = devVoiceTestEnabled,
+        _devVoiceTestIds = devVoiceTestIds;
 
   final VoiceCatalog catalog;
   final Future<String?> Function(String key) _readKv;
   final Future<void> Function(String key, String value) _writeKv;
   final Future<Map<String, String>> Function()? _readAllKv;
   final void Function(String event, Map<String, dynamic> params)? _onEvent;
+
+  /// dev 测试音色能力：默认 false。由装配层按 `AppEnvConfig.devVoiceTestEnabled`
+  /// 显式注入；prod / 普通测试构造一律保持关闭，既有 fail-closed 断言逐字不变。
+  final bool _devVoiceTestEnabled;
+  final Set<String> _devVoiceTestIds;
 
   String _activeVoiceId = '';
   bool _initialized = false;
@@ -107,10 +116,42 @@ class VoiceSettings extends ChangeNotifier {
     });
   }
 
+  /// 该语义位是否在「dev 开发测试音色能力」白名单内且能力已开启。
+  ///
+  /// 放宽的只有**授权与 status 两道检查**；资源就绪（bindings / 完整性 / 下载）
+  /// 仍由 [readinessFor] 与统一服务的 `canSpeak` 兜底。不写正式授权记录。
+  bool devTestVoiceAllowed(String id) =>
+      _devVoiceTestEnabled && _devVoiceTestIds.contains(id);
+
+  /// 该音色是否可被用户主动选择（配置层兜底，不依赖 UI 的 onTap 闸门）。
+  bool canUserSelect(String id) {
+    if (devTestVoiceAllowed(id)) return catalog.contains(id);
+    return catalog.byId(id)?.isProductionEligible ?? false;
+  }
+
+  /// 目标音色不可选的显式原因；null 表示可选。
+  String? selectionIssue(String id) {
+    final v = catalog.byId(id);
+    if (v == null) return '音色不在目录中';
+    if (devTestVoiceAllowed(id)) return null;
+    if (!v.license.isConfirmed) return '授权未确认，暂不可用';
+    if (v.status != 'active') return '音色尚未启用';
+    if (v.bindings.isEmpty) return '音色没有可用引擎绑定';
+    return null;
+  }
+
   /// 设置全局音色。未知 ID 不落库、不变更内存态。
-  Future<bool> setActiveVoiceId(String id) async {
+  ///
+  /// [requireEligible]=false 保持兼容语义（配置迁移/测试），只校验目录合法性；
+  /// 用户主动切换路径（设置页）必须传 true，由配置层兜底授权资格，
+  /// 不能只靠 UI 的 onTap 禁用，也不把 pending 音色伪装成已授权。
+  Future<bool> setActiveVoiceId(
+    String id, {
+    bool requireEligible = false,
+  }) async {
     final normalized = catalog.normalize(id);
     if (!catalog.contains(id) || normalized != id) return false;
+    if (requireEligible && !canUserSelect(id)) return false;
     if (_activeVoiceId == id) return true;
     _activeVoiceId = id;
     try {
@@ -122,16 +163,54 @@ class VoiceSettings extends ChangeNotifier {
       'id': id,
       'licenseStatus': activeLicenseStatus.name,
       'productionEligible': activeIsProductionEligible,
+      'eligibilityChecked': requireEligible,
     });
     notifyListeners();
     return true;
   }
 
+  /// 装配层兜底：把「当前生效音色」落到当前环境真正可用的音色上。
+  ///
+  /// 触发条件（缺一不动）：
+  /// - 当前生效音色既不在 dev 测试白名单、也不可生产分发（典型场景：新装或从
+  ///   旧版升级后，仍指向目录默认的 pending 语义位 V1/V3）；
+  /// - 目录里确实存在「已确认授权」的正式音色。
+  ///
+  /// 动作：切到第一个可生产分发的正式音色并持久化；目录里没有正式音色时
+  /// 什么都不做（保持 fail-closed，绝不把 pending 伪装成可用）。
+  ///
+  /// 返回本次切到的音色 ID；无需切换 / 无法切换返回 null。
+  Future<String?> ensureUsableActiveVoice() async {
+    final cur = activeVoice;
+    if (cur != null && (devTestVoiceAllowed(cur.id) || cur.isProductionEligible)) {
+      return null;
+    }
+    final prod = catalog.productionEligible;
+    if (prod.isEmpty) return null;
+    final target = prod.first.id;
+    if (!await setActiveVoiceId(target, requireEligible: true)) return null;
+    return target;
+  }
+
   /// 当前音色不可用时的显式状态（不静默切到别的音色）。
-  VoiceReadiness readinessFor({required bool offlinePackReady}) {
+  ///
+  /// [resourceFailed] 由真实完整性校验提供；未接入校验时默认 false，
+  /// 不得靠它把 pending 授权伪装成可用。
+  VoiceReadiness readinessFor({
+    required bool offlinePackReady,
+    bool resourceFailed = false,
+  }) {
     final v = activeVoice;
     if (v == null) return VoiceReadiness.unsupported;
-    if (!v.license.isConfirmed) return VoiceReadiness.unsupported;
+    // dev 测试能力只跳过授权/status 两道；以下三道资源闸一律保留，
+    // 保证「未下载 / 校验失败 / 无绑定」仍然有明确状态，不会伪装成可用。
+    final devTest = devTestVoiceAllowed(v.id);
+    if (!devTest) {
+      if (!v.license.isConfirmed) return VoiceReadiness.unsupported;
+      if (v.status != 'active') return VoiceReadiness.unsupported;
+    }
+    if (v.bindings.isEmpty) return VoiceReadiness.unsupported;
+    if (resourceFailed) return VoiceReadiness.failed;
     return offlinePackReady ? VoiceReadiness.ready : VoiceReadiness.needsDownload;
   }
 

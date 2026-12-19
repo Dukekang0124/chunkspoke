@@ -9,6 +9,7 @@ import '../ui/theme.dart';
 import '../ui/motion.dart';
 import '../ui/permission_preprompt.dart';
 import '../ui/widgets.dart';
+import '../ui/feedback.dart';
 import 'level.dart';
 import 'nav.dart';
 import 'tts_gate.dart';
@@ -28,7 +29,6 @@ class _FtueScreenState extends State<FtueScreen> {
   void initState() {
     super.initState();
     SpeechEngine.instance.stateListenable.addListener(_onEngineState);
-    final tts = Provider.of<TtsService>(context, listen: false);
     Future.delayed(const Duration(milliseconds: 300), () {
       if (mounted) setState(() => s1 = true);
     });
@@ -39,7 +39,7 @@ class _FtueScreenState extends State<FtueScreen> {
       if (mounted) setState(() => s3 = true);
     });
     Future.delayed(const Duration(milliseconds: 1500), () {
-      if (mounted) tts.speak("I'd like a cup of coffee.");
+      if (mounted) speakUnified(context, "I'd like a cup of coffee.");
     });
     Future.delayed(const Duration(milliseconds: 2200), () {
       if (mounted) setState(() => showStart = true);

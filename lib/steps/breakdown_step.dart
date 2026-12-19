@@ -41,13 +41,13 @@ class _BreakdownStepState extends State<BreakdownStep> {
 
   Future<void> _hear(int i) async {
     setState(() => _heard.add(i));
-    final ok = await _tts.speak(_words[i]);
-    if (!ok && mounted) speakOrHint(context, _tts, _words[i]);
+    final ok = await speakUnified(context, _words[i]);
+    if (!ok && mounted) speakOrHint(context, _words[i]);
   }
 
   Future<void> _hearAll() async {
-    final ok = await _tts.speak(widget.chunk.text);
-    if (!ok && mounted) speakOrHint(context, _tts, widget.chunk.text);
+    final ok = await speakUnified(context, widget.chunk.text);
+    if (!ok && mounted) speakOrHint(context, widget.chunk.text);
   }
 
   bool get _allHeard => _words.isEmpty || _heard.length >= _words.length;

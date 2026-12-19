@@ -16,6 +16,7 @@ import '../services/state_machine.dart';
 import '../services/session_report.dart';
 import '../services/user_package.dart';
 import '../ui/theme.dart';
+import '../ui/feedback.dart';
 import '../ui/widgets.dart';
 import 'anchor_step.dart';
 import 'breakdown_step.dart';
@@ -371,7 +372,7 @@ class _PracticeLoopState extends State<PracticeLoop>
     if (!mounted || widget.reviewMode || _challenge || _chunkDone) return;
     _writeResume();
     try {
-      Provider.of<TtsService>(context, listen: false).stop();
+      stopUnified(context);
     } catch (_) {}
     setState(() => _paused = true);
   }

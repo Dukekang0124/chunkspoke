@@ -1,35 +1,35 @@
 {
-  "versionName": "1.10.3",
-  "versionCode": 4103,
-  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.3/chunkspoke-latest.apk",
+  "versionName": "1.10.6",
+  "versionCode": 4106,
+  "url": "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.6/chunkspoke-latest.apk",
   "urls": [
-    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.3/chunkspoke-latest.apk",
-    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.3/chunkspoke-latest.apk"
+    "https://dukekang0124.github.io/chunkspoke-releases/apk/1.10.6/chunkspoke-latest.apk",
+    "https://raw.githubusercontent.com/Dukekang0124/chunkspoke-releases/main/apk/1.10.6/chunkspoke-latest.apk"
   ],
   "pageUrl": "https://dukekang0124.github.io/chunkspoke/",
-  "sha256": "8e91bdfdf40003ba1b06da0d81d5a6a70bc4ec329124b8f5c63864c61a4cf915",
-  "size": 60605367,
-  "notes": "v1.10.3：修复「拿到解锁码却找不到输入的地方」——设置→专业版和 G 关的购买说明里新增「已有解锁码？输入激活」，点它直接进激活页，三处入口全部打通；购买文案统一为「限时价 · 一次买断」，早鸟价、永久买断等旧口径下线。官方学习内容、判卷阈值与识别引擎零改动。",
+  "sha256": "b7e89e3704530d3976feccd03382ebf349426f111ce219bca1f91cfab960bb1b",
+  "size": 60805086,
+  "notes": "v1.10.6：正式商用音源上线——接入 Piper en_US-kristin-medium（LibriVox 公有领域录音从零训练，授权已确认、零新增持续费用），设置页「全局音色」卡可下载/试听/切换，离线可播放；统一语音入口对未下载音色明确提示、不静默换声；S4/Edge 消费级通道继续隔离出正式包。学习内容、判卷阈值、复习与关卡逻辑零改动。",
   "parts": [
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.3/parts/apk.part0",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.6/parts/apk.part0",
       "size": 15728640,
-      "sha256": "992783b6a79bd870b5c8b7f759d8e73c2a32e410e97f80731b04a2ba78e0f9ac"
+      "sha256": "518deee935624041c0913d7b7699ef73775696f6d4612f8393aee300ec183411"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.3/parts/apk.part1",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.6/parts/apk.part1",
       "size": 15728640,
-      "sha256": "cc39668313c89c9c08658c965f389ed765a9669a6d6167d69939a371d65cbc1f"
+      "sha256": "16178f243b338c2a175260ef51981efaf272727a78edcc3db15f916ecce7d959"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.3/parts/apk.part2",
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.6/parts/apk.part2",
       "size": 15728640,
-      "sha256": "176e99ce796325087ee04341e597641ad63cade53c4f39656f6749848946d241"
+      "sha256": "3c534d4a4f2b698e4d2a51d82af36cf5ef37057cd0598cf99da841ad7833c075"
     },
     {
-      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.3/parts/apk.part3",
-      "size": 13419447,
-      "sha256": "9e80f77c18041342e6ced660bb6b9214473bfc2f91da577c0f5fc022c35a85d4"
+      "url": "https://cdn.jsdelivr.net/gh/Dukekang0124/chunkspoke-releases@main/apk/1.10.6/parts/apk.part3",
+      "size": 13619166,
+      "sha256": "1aaa9bb8cbcc619060bcc8749911e8d26daa6d9b3d00e279191838c344ad026d"
     }
   ],
   "model": {

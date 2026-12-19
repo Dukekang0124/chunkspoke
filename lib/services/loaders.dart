@@ -9,6 +9,7 @@ import 'crash_log.dart';
 import 'database.dart';
 import 'chunk_asset.dart';
 import 'chunk_progress.dart';
+import 'cefr_mapping.dart';
 import 'hd_voice_types.dart';
 import 'listening_audio.dart';
 import 'listening_store.dart';
@@ -186,6 +187,15 @@ class ProgressService {
   /// 朗读语速档位（§30.5 S-1 单源）：默认标准；脏值回落标准。
   TtsSpeed get ttsSpeed => TtsSpeed.fromKey(_kv('ttsSpeed'));
   Future<void> setTtsSpeed(TtsSpeed s) => _put('ttsSpeed', s.name);
+
+  /// 阶段4 G2：用户自报英语水平（产品展示四级之一）。
+  /// null = 未选择/已跳过：不影响任何内容访问，只影响默认筛选与推荐。
+  /// 脏值回落 null，绝不擅自推断等级；设置只写此 kv，不改原始内容等级、
+  /// 不写 completedLevels、不改关卡进度、不自动解锁任何内容。
+  ProductLevel? get userCefr => productLevelFromKey(_kv('userCefr'));
+  Future<void> setUserCefr(ProductLevel? level) =>
+      _put('userCefr', level == null ? '' : productLevelKey(level));
+  Future<void> clearUserCefr() => setUserCefr(null);
 
   /// 高清发音包开关：默认开（下载完成后即生效，可随时切回系统引擎）。
   bool get hdVoiceEnabled => _kv('hdVoiceEnabled') != 'false';
@@ -865,6 +875,14 @@ class FlutterTtsAdapter
   }
 }
 
+/// 阶段3：倍率语义合法性门禁，与 `UnifiedVoiceService` 的 `_validFactor` 同口径。
+///
+/// 统一入口已经归一化，但 [TtsService] 也会被旧直连链和 Backend 直接调用；
+/// 非法倍率（NaN / 无穷 / <=0 / >4）不能经 [VoiceSpeed.systemForRate] 变成
+/// 非法引擎 rate 喂给系统 TTS。非法值退化为「沿用当前档位」，不制造静音或崩溃。
+double? _validRateFactor(double? v) =>
+    (v != null && v.isFinite && v > 0 && v <= 4.0) ? v : null;
+
 class TtsService implements ListeningVoice {
   TtsService({
     TtsAdapter? adapter,
@@ -897,6 +915,11 @@ class TtsService implements ListeningVoice {
   bool _hdFellBack = false;
   bool get hdFellBack => _hdFellBack;
 
+  /// 阶段2-2：本运行期是否发生过「用户所选音色被技术故障改写」。
+  ///
+  /// 供 UI / 埋点显式告知实际发声与用户选择不同；不提供任何自动换声能力。
+  bool get lastVoiceOverridden => _hdFellBack;
+
   /// 当前发音参数（单源读取点）。
   VoiceProfile get profile => _readProfile?.call() ?? VoiceProfile.standard;
 
@@ -918,7 +941,13 @@ class TtsService implements ListeningVoice {
     final cb = _onEvent;
     if (cb == null) return;
     try {
-      cb('tts_hd_fallback', {'voice': voiceKey, 'status': _status.name});
+      cb('tts_hd_fallback', {
+        'voice': voiceKey,
+        'status': _status.name,
+        // 阶段2-2：显式标记「用户所选音色被技术故障改写」，供埋点区分
+        // 正常的技术恢复与需要用户知情的声音变化；不改变既有回落行为。
+        'userVoiceOverridden': true,
+      });
     } catch (_) {}
   }
 
@@ -1007,6 +1036,10 @@ class TtsService implements ListeningVoice {
   /// 浸泡层首选音源是否有高清包可离线合成。
   @override
   bool get preferHd => _hdSynth != null && (_hdVoice?.active ?? false);
+
+  /// 系统/高清发音均为 WAV（dev S4 在线音源另由 S4ListeningVoice 提供 mp3）。
+  @override
+  String get fileExtension => 'wav';
 
   /// 浸泡层音频缓存键：HD 用模型版本；系统用引擎|声音|locale。
   /// 音色切换后键随之变化，缓存整篇失效重合成。
@@ -1266,59 +1299,79 @@ class TtsService implements ListeningVoice {
   /// 并记录 lastError（供 UI 弹出修复对话框，避免点喇叭无声且无任何反馈）。
   /// 加固：冷启动时系统 TTS 服务尚未绑定完成会让一次性 init 失败（小米
   /// HyperOS 常见），这里在真正播放时按需重初始化；播放失败再重试一轮。
-  Future<bool> speak(String text) async {
+  ///
+  /// [rateFactor] 是**播放倍率语义**（0.75/1.0/1.25，阶段3 统一服务解析结果），
+  /// 不是 flutter_tts 的裸 rate。经 [VoiceSpeed] 适配层转为引擎参数：
+  /// 系统引擎用 `systemForRate`，高清 VITS 用 `hdForRate` 三档吸附。
+  /// 为 null 时行为与阶段3之前完全一致（用当前 [profile] 档位）。
+  Future<bool> speak(String text, {double? rateFactor}) async {
     final hd = _hdVoice;
     final p = profile;
-    // ASR-200：高清包全档接管，慢/快档用 VITS 原生 speed 合成。
-    // 只有高清包不可用或合成失败才回落系统引擎（回落=甲）。
-    if (hd != null && hd.active) {
-      final ok = await hd.speak(text,
-          speed: VoiceSpeed.hdForRate(p.speed.factor));
-      if (ok) {
-        _lastError = null;
-        return true;
-      }
-      // 高清包加载/合成失败：不裸报错，继续走系统引擎（若可用），记一次回落。
-      _noteHdFallback();
-    }
-    if (_status != TtsStatus.ready) {
-      await init(); // 现场重试：此刻引擎大概率已就绪（或用户刚装好语音包）
-      if (_status != TtsStatus.ready) {
-        _lastError ??=
-            _status == TtsStatus.noEngine ? 'no-tts-engine' : 'tts-unavailable';
-        return false;
-      }
-    }
-    // 每次发声都按档位写参数（init 时设的那次是当时的档位，之后改档就对不上）。
-    await _applyProfile();
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        final r = await _tts.speak(text);
-        if (r != 0) {
+    // 倍率 → 引擎裸 rate 的唯一适配点；null 表示沿用当前档位（旧行为）。
+    final factor = _validRateFactor(rateFactor);
+    final engineOverride =
+        factor == null ? null : VoiceSpeed.systemForRate(factor);
+    try {
+      // ASR-200：高清包全档接管，慢/快档用 VITS 原生 speed 合成。
+      // 只有高清包不可用或合成失败才回落系统引擎（回落=甲）。
+      if (hd != null && hd.active) {
+        final ok = await hd.speak(text,
+            speed: VoiceSpeed.hdForRate(factor ?? p.speed.factor));
+        if (ok) {
           _lastError = null;
           return true;
         }
-        _lastError = 'tts-speak-returned-0';
-      } catch (e, st) {
-        _lastError = '$e';
-        CrashLog.write('TtsService.speak: $e', st);
+        // 高清包加载/合成失败：不裸报错，继续走系统引擎（若可用），记一次回落。
+        _noteHdFallback();
       }
-      // 优选音色（尤其联网音色）无声时，先回落引擎默认声音重试一次。
-      if (attempt == 0 && _selected != null && _tts is TtsVoiceAdapter) {
+      if (_status != TtsStatus.ready) {
+        await init(); // 现场重试：此刻引擎大概率已就绪（或用户刚装好语音包）
+        if (_status != TtsStatus.ready) {
+          _lastError ??= _status == TtsStatus.noEngine
+              ? 'no-tts-engine'
+              : 'tts-unavailable';
+          return false;
+        }
+      }
+      // 每次发声都按档位写参数（init 时设的那次是当时的档位，之后改档就对不上）。
+      // 阶段3：有统一倍率时改用适配后的引擎 rate，不写回持久化档位。
+      await _applyProfile(engineOverride);
+      for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          await (_tts as TtsVoiceAdapter).clearVoice();
-        } catch (_) {}
-        _selected = null;
-        continue;
+          final r = await _tts.speak(text);
+          if (r != 0) {
+            _lastError = null;
+            return true;
+          }
+          _lastError = 'tts-speak-returned-0';
+        } catch (e, st) {
+          _lastError = '$e';
+          CrashLog.write('TtsService.speak: $e', st);
+        }
+        // 优选音色（尤其联网音色）无声时，先回落引擎默认声音重试一次。
+        if (attempt == 0 && _selected != null && _tts is TtsVoiceAdapter) {
+          try {
+            await (_tts as TtsVoiceAdapter).clearVoice();
+          } catch (_) {}
+          _selected = null;
+          continue;
+        }
+        // 失败后重初始化再试一次（引擎服务被系统回收 / 首次绑定未完成）。
+        // init 成功会清空 lastError，这里保留本轮播放失败原因供诊断。
+        final speakError = _lastError;
+        await init();
+        if (_status != TtsStatus.ready) return false;
+        _lastError ??= speakError ?? 'tts-speak-failed';
       }
-      // 失败后重初始化再试一次（引擎服务被系统回收 / 首次绑定未完成）。
-      // init 成功会清空 lastError，这里保留本轮播放失败原因供诊断。
-      final speakError = _lastError;
-      await init();
-      if (_status != TtsStatus.ready) return false;
-      _lastError ??= speakError ?? 'tts-speak-failed';
+      return false;
+    } finally {
+      // 统一倍率只是本次播放参数，播完必须恢复用户当前档位，不污染设置。
+      if (engineOverride != null) {
+        try {
+          await _tts.setSpeechRate(profile.rate);
+        } catch (_) {}
+      }
     }
-    return false;
   }
 
   /// 浸泡层：按指定音源把一句合成到 WAV（失败返回 false，由管线回退）。
@@ -1330,12 +1383,14 @@ class TtsService implements ListeningVoice {
       {required bool hd, required double rate}) async {
     final t = text.trim();
     if (t.isEmpty) return false;
+    // 阶段3：内容轴倍率也必须过同一合法性门禁，非法值回落标准档。
+    final factor = _validRateFactor(rate) ?? 1.0;
     if (hd) {
       final s = _hdSynth;
       if (s == null || !(_hdVoice?.active ?? false)) return false;
       try {
         return await s.synthesizeToFile(t, fullPath,
-            speed: VoiceSpeed.hdForRate(rate));
+            speed: VoiceSpeed.hdForRate(factor));
       } catch (e, st) {
         _lastError = 'hd-synth: $e';
         CrashLog.write('TtsService.synthesizeToFile(hd): $e', st);
@@ -1357,7 +1412,7 @@ class TtsService implements ListeningVoice {
     }
     try {
       // 单层控速：档位只喂给合成引擎，WAV 播放时不再乘倍率。
-      await _applyProfile(VoiceSpeed.systemForRate(rate));
+      await _applyProfile(VoiceSpeed.systemForRate(factor));
       final ok = await a.synthesizeToFile(t, fullPath);
       _lastError = ok ? null : 'tts-synth-failed';
       return ok;
@@ -1369,7 +1424,10 @@ class TtsService implements ListeningVoice {
   }
 
   /// 浸泡层直播降级：读到句末才返回；系统引擎不可用时返回 false。
-  Future<bool> speakAndWait(String text) async {
+  ///
+  /// [rateFactor] 同 [speak]：播放倍率语义，经 [VoiceSpeed.systemForRate]
+  /// 适配为系统引擎 rate；null 沿用当前档位（阶段3之前的行为）。
+  Future<bool> speakAndWait(String text, {double? rateFactor}) async {
     final t = text.trim();
     if (t.isEmpty) return false;
     if (_status != TtsStatus.ready) {
@@ -1385,11 +1443,14 @@ class TtsService implements ListeningVoice {
       _lastError = 'tts-live-unsupported';
       return false;
     }
+    final factor = _validRateFactor(rateFactor);
+    final engineOverride =
+        factor == null ? null : VoiceSpeed.systemForRate(factor);
     // 引擎偶发不回调完成：按句长给上限并主动 stop，避免播放循环卡死。
     final timeout = Duration(
         milliseconds: (4000 + t.length * 90).clamp(6000, 30000));
     try {
-      await _applyProfile();
+      await _applyProfile(engineOverride);
       final ok = await a.speakAndWait(t).timeout(timeout);
       _lastError = ok ? null : 'tts-speak-returned-0';
       return ok;
@@ -1403,6 +1464,12 @@ class TtsService implements ListeningVoice {
       _lastError = '$e';
       CrashLog.write('TtsService.speakAndWait: $e', st);
       return false;
+    } finally {
+      if (engineOverride != null) {
+        try {
+          await _tts.setSpeechRate(profile.rate);
+        } catch (_) {}
+      }
     }
   }
 

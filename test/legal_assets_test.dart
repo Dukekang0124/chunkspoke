@@ -9,6 +9,7 @@ void main() {
     'assets/legal/LICENSE-GPLv3.txt',
     'assets/legal/SOURCE-OFFER.txt',
     'assets/legal/VOICE-PACK-NOTICE.txt',
+    'assets/legal/MODEL_CARD-kristin-medium.txt',
   ];
   const packFiles = [
     'voice_pack/hd-voice-piper-en-us-medium/LICENSE-GPLv3.txt',
@@ -54,5 +55,32 @@ void main() {
     expect(t, contains('GPL-3.0-or-later'));
     expect(t, contains('Apache-2.0'));
     expect(t, contains('MIT'));
+  });
+
+  test('正式音色 kristin 的模型声明与 MODEL_CARD 随 APK 分发', () {
+    final notice = File('assets/legal/VOICE-PACK-NOTICE.txt').readAsStringSync();
+    expect(notice, contains('hd-voice-piper-en-us-kristin-medium'));
+    expect(notice, contains('kristin-medium-1'));
+    expect(notice, contains('public domain'));
+    expect(notice, contains('Trained from scratch'));
+    expect(notice, contains('MODEL_CARD-kristin-medium.txt'));
+
+    // 与 Piper 官方 MODEL_CARD 原文一致（2026-12-18 自上游抓取，SHA-256 锁定）。
+    final card =
+        File('assets/legal/MODEL_CARD-kristin-medium.txt').readAsStringSync();
+    expect(card, contains('# Model card for kristin (medium)'));
+    expect(card, contains('License: public domain'));
+    expect(card, contains('Trained from scratch'));
+    expect(card, contains('https://librivox.org'));
+    final sha =
+        sha256.convert(File('assets/legal/MODEL_CARD-kristin-medium.txt').readAsBytesSync());
+    expect(sha.toString(),
+        '8c181b1d5f7d8152b914faab941fcbe6b8f0495e63e5189d6f27b8c68c8393fc');
+
+    // 源码要约同时覆盖两个发音包的 espeak-ng-data。
+    final offer = File('assets/legal/SOURCE-OFFER.txt').readAsStringSync();
+    expect(offer, contains('vits-piper-en_US-kristin-medium'));
+    expect(offer, contains('kristin-medium-1'));
+    expect(offer, contains('vits-piper-en_US-ljspeech-medium'));
   });
 }

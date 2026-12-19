@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,83 @@ import 'package:chunkspoke_flutter/services/loaders.dart';
 import 'package:chunkspoke_flutter/services/user_package.dart';
 import 'package:chunkspoke_flutter/services/user_package_files.dart';
 import 'package:chunkspoke_flutter/services/user_package_store.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_backend.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_service.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_catalog.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_descriptor.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_settings.dart';
+
+/// S1-B 测试替身：保存后进六步（AnchorStep）内部发声走 UnifiedVoiceService，
+/// 用 ok backend 静默成功，保持本文件「落库链路」原断言不变。
+class _OkBackend implements UnifiedVoiceBackend {
+  @override
+  Future<UnifiedVoiceResult> speak(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> speakAndWait(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> synthesizeToFile(
+    String text,
+    String fullPath, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<void> stop() async {}
+}
+
+String _voiceCatalogRaw() => jsonEncode({
+      'schemaVersion': 1,
+      'defaultVoiceId': 'v1_default',
+      'voices': [
+        {
+          'id': 'v1_default',
+          'label': 'V1 女声（默认）',
+          'gender': 'female',
+          'status': 'active',
+          'license': {'status': 'confirmed'},
+          'bindings': {
+            'flutter_tts': {
+              'engine': 'flutter_tts',
+              'licenseStatus': 'confirmed',
+            }
+          },
+        }
+      ],
+    });
+
+Future<UnifiedVoiceService> _unifiedVoice() async {
+  final catalog = parseVoiceCatalogString(_voiceCatalogRaw());
+  final kv = <String, String>{};
+  final settings = VoiceSettings(
+    catalog: catalog,
+    readKv: (k) async => kv[k],
+    writeKv: (k, v) async => kv[k] = v,
+  );
+  await settings.init();
+  return UnifiedVoiceService(
+    settings: settings,
+    catalog: catalog,
+    offlinePackReady: () => true,
+    backend: _OkBackend(),
+  );
+}
 
 /// 1.9.2 · 「添加我的英文本」的 UI 钉测：
 /// 主路径是「粘贴 → 整理成句子 → 保存并开始学」；
@@ -85,6 +163,7 @@ void main() {
   late ContentPack content;
   late LicenseState license;
   late TtsService tts;
+  late UnifiedVoiceService uvs;
 
   setUp(() async {
     sqfliteFfiInit();
@@ -97,6 +176,7 @@ void main() {
     license = LicenseState(db: progress.database, legacyEligible: true);
     await license.load();
     tts = TtsService(adapter: _FakeTts());
+    uvs = await _unifiedVoice();
   });
 
   Widget app(UserPackageFiles files) => MultiProvider(
@@ -105,6 +185,7 @@ void main() {
           Provider<ContentPack>.value(value: content),
           ChangeNotifierProvider<LicenseState>.value(value: license),
           Provider<TtsService>.value(value: tts),
+          Provider<UnifiedVoiceService>.value(value: uvs),
         ],
         child: MaterialApp(home: UserImportScreen(files: files)),
       );

@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
-import '../services/loaders.dart';
 import '../ui/theme.dart';
 import '../ui/motion.dart';
 import '../ui/widgets.dart';
@@ -31,8 +29,6 @@ class _RecognizeStepState extends State<RecognizeStep> {
     _nextQuestion();
   }
 
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
-
   void _nextQuestion() {
     _current = _pending.first;
     _streak.putIfAbsent(_current.id, () => 0);
@@ -45,7 +41,7 @@ class _RecognizeStepState extends State<RecognizeStep> {
       _options.add(d.text);
     }
     _options.shuffle();
-    _tts.speak(_current.text);
+    speakUnifiedNotice(context, _current.text);
   }
 
   void _answer(String picked) {
@@ -80,7 +76,7 @@ class _RecognizeStepState extends State<RecognizeStep> {
           const SizedBox(height: 14),
           IconButton(
             icon: Icon(Icons.volume_up, color: kPrimary, size: 40),
-            onPressed: () => speakOrHint(context, _tts, _current.text),
+            onPressed: () => speakOrHint(context, _current.text),
           ),
           const SizedBox(height: 20),
           AnimatedContainer(

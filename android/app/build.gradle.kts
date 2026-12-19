@@ -149,6 +149,15 @@ gradle.taskGraph.whenReady {
                 "请去掉 --dart-define=CS_TEST_UNLOCK 或改用 --flavor dev。"
         )
     }
+    // V1/V3 开发测试音色能力：与 CS_TEST_UNLOCK 同款硬闸。
+    // Dart 侧 AppEnvConfig.devVoiceTestEnabled 已保证 prod 恒 false，
+    // 这里再挡一次「prod release 试图把 dev 音色权限带进正式包」。
+    if (defines.any { it.trim().startsWith("CS_DEV_VOICE") }) {
+        throw GradleException(
+            "prod 构建禁止 CS_DEV_VOICE（开发测试音色能力只允许 dev flavor）。" +
+                "请去掉 --dart-define=CS_DEV_VOICE 或改用 --flavor dev。"
+        )
+    }
     // R-1 / P-1：正式 Release 不允许把编译期环境切成 dev，也不允许重复的 APP_ENV。
     // Flutter 的 dartDefines 保序且不去重；Gradle 侧无论 firstOrNull 还是 lastOrNull，
     // 都可能与 Dart String.fromEnvironment（重复时取最后一个）判断不一致。

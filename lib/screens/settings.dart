@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/app_env.dart';
 import '../services/clip_linkage.dart';
+import '../services/cefr_mapping.dart';
 import '../services/loaders.dart';
 import '../services/update/update_service.dart';
 import '../services/update/update_flow.dart';
@@ -11,8 +12,11 @@ import '../services/llm_config.dart';
 import '../services/hd_voice.dart';
 import '../services/hd_voice_engine.dart';
 import '../services/hd_voice_types.dart';
+import '../services/voice/dev_voice_test.dart';
+import '../services/voice/s4_voice_service.dart';
 import '../services/voice/unified_voice_service.dart';
 import '../services/voice/voice_catalog.dart';
+import '../services/voice/voice_pack_resources.dart';
 import '../services/voice/voice_settings.dart';
 import '../services/voice_bench.dart';
 import '../services/vosk_engine.dart';
@@ -1097,6 +1101,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok == true) await hd.deleteVoice(v.id);
   }
 
+  /// dev 指定音源（S4_V1 / S4_V3）资源适配器：仅 dev flavor + CS_DEV_VOICE 时装配。
+  ///
+  /// S4 是云端音色（需要网络、非离线），没有本地下载包；
+  /// 资源状态与失败原因全部来自 S4VoiceService 的真实记录，不伪造可用、不静默换声。
+  DevVoiceResources? _devVoiceResources(BuildContext context) {
+    if (!AppEnvConfig.devVoiceTestEnabled) return null;
+    final s4 = s4VoiceFromContext(context);
+    return s4 == null ? null : S4DevVoiceResources(s4);
+  }
+
+  /// 正式离线音色（已确认授权的 piper_vits 绑定）发音包适配器。
+  ///
+  /// watch HdVoiceService：下载进度 / 就绪变化直接触发整卡重建，不靠手动 setState。
+  VoicePackResources _voicePackResources(BuildContext context) {
+    final hd = context.watch<HdVoiceService>();
+    return HdVoicePackResources(hd: hd, catalog: context.read<VoiceCatalog>());
+  }
+
   Future<void> _previewHdVoice(
       HdVoiceService hd, TtsService tts, HdVoiceOption v) async {
     if (!hd.isActive(v.id)) await hd.selectVoice(v.id);
@@ -1295,6 +1317,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await progress.setTtsSpeed(s);
     // 只记档位，不含文本内容。
     progress.logEvent('voice_speed', {'speed': s.name});
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// 阶段4 G2：用户英语水平。四级来自 G1 单源；只写偏好 kv，
+  /// 不改内容原始等级、不写关卡进度、不自动解锁任何内容。
+  Widget _userLevelCard(BuildContext context) {
+    final progress = Provider.of<ProgressService>(context);
+    final cur = progress.userCefr;
+    return Container(
+      decoration: BoxDecoration(
+        color: kBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kBorder),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.flag, color: kPrimary, size: 20),
+            const SizedBox(width: 8),
+            Text('我的英语水平', style: TextStyle(color: kText, fontSize: 14)),
+          ]),
+          const SizedBox(height: 4),
+          Text('只用于推荐和预选内容等级；不会改变内容等级、关卡进度或已学记录',
+              style: TextStyle(color: kTextMuted, fontSize: 12, height: 1.4)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final lv in productLevels)
+                ChoiceChip(
+                  label: Text(productLabel(lv),
+                      style: TextStyle(
+                          color: cur == lv ? kText : kTextSecondary,
+                          fontSize: 13)),
+                  selected: cur == lv,
+                  selectedColor: kPrimary.withValues(alpha: 0.28),
+                  backgroundColor: kBorderSoft,
+                  side: BorderSide(color: cur == lv ? kPrimary : kBorderStrong),
+                  onSelected: (_) => _setUserLevel(progress, lv),
+                ),
+              ChoiceChip(
+                label: Text('未选择',
+                    style: TextStyle(
+                        color: cur == null ? kText : kTextSecondary,
+                        fontSize: 13)),
+                selected: cur == null,
+                selectedColor: kPrimary.withValues(alpha: 0.28),
+                backgroundColor: kBorderSoft,
+                side:
+                    BorderSide(color: cur == null ? kPrimary : kBorderStrong),
+                onSelected: (_) => _setUserLevel(progress, null),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setUserLevel(ProgressService progress, ProductLevel? level) async {
+    if (progress.userCefr == level) return;
+    await progress.setUserCefr(level);
+    progress.logEvent('user_cefr_selected', {
+      'level': level == null ? '' : productLevelKey(level),
+      'source': 'settings',
+    });
     if (!mounted) return;
     setState(() {});
   }
@@ -1822,9 +1914,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               catalog: context.read<VoiceCatalog>(),
               service: context.read<UnifiedVoiceService>(),
               env: AppEnvConfig.env,
+              // 只有 dev 测试音色能力开启时才接资源适配器（S4 在线音源）；
+              // prod 与所有既有测试装配下为 null，界面与阶段2逐字一致。
+              resources: _devVoiceResources(context),
+              packResources: _voicePackResources(context),
             ),
             const SizedBox(height: 12),
             _speedCard(context),
+            const SizedBox(height: 12),
+            _userLevelCard(context),
             if (kDebugMode || AppEnvConfig.isDev || _kListeningPreview) ...[
               const SizedBox(height: 12),
               _listeningDebugEntry(context),

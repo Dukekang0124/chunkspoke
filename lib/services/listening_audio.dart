@@ -32,15 +32,61 @@ abstract class ListeningVoice {
   /// 系统 TTS 音色键（高清合成失败时整篇回退用）。
   String get systemVoiceKey;
 
-  /// 合成一句到 WAV 文件。失败返回 false，不抛异常。
+  /// 合成一句到音频文件。失败返回 false，不抛异常。
   ///
   /// [rate] 为浸泡层档位（0.75/1.0/1.25）：高清走 VITS 原生 speed，
   /// 系统引擎走 setSpeechRate 单层控速；播放端不再变速。
   Future<bool> synthesizeToFile(String text, String fullPath,
       {required bool hd, required double rate});
+
+  /// 缓存文件扩展名：系统/高清为 wav；dev S4 在线音源为 mp3。
+  String get fileExtension => 'wav';
 }
 
 enum ListeningAudioSource { hd, system, live }
+
+/// 一次整篇准备的可观测指标（延迟回归与缓存命中率用）。
+///
+/// 只记录测量值，不改变业务结果；测试可直接读取断言，不依赖 UI 文案。
+class ListeningPrepareMetrics {
+  int sentences = 0;
+  int cacheHits = 0;
+  int synthesized = 0;
+  int duplicateRequests = 0;
+  int failures = 0;
+  int totalMs = 0;
+  int ttsMs = 0;
+  int loadMs = 0;
+  int peakConcurrency = 0;
+
+  double get cacheHitRate =>
+      sentences == 0 ? 0 : cacheHits / sentences;
+
+  void reset() {
+    sentences = 0;
+    cacheHits = 0;
+    synthesized = 0;
+    duplicateRequests = 0;
+    failures = 0;
+    totalMs = 0;
+    ttsMs = 0;
+    loadMs = 0;
+    peakConcurrency = 0;
+  }
+
+  Map<String, Object> snapshot() => <String, Object>{
+        'sentences': sentences,
+        'cacheHits': cacheHits,
+        'synthesized': synthesized,
+        'duplicateRequests': duplicateRequests,
+        'failures': failures,
+        'totalMs': totalMs,
+        'ttsMs': ttsMs,
+        'loadMs': loadMs,
+        'peakConcurrency': peakConcurrency,
+        'cacheHitRate': cacheHitRate,
+      };
+}
 
 class ListeningSentenceAudio {
   final String id;
@@ -223,12 +269,20 @@ class ListeningAudioPipeline {
     Future<Directory> Function()? cacheDir,
     this.maxBytes = kListeningCacheMaxBytes,
     DateTime Function()? clock,
+    this.maxConcurrency = 3,
   })  : _cacheDir = cacheDir ?? _defaultCacheDir,
         _clock = clock ?? DateTime.now;
 
   final Future<Directory> Function() _cacheDir;
   final int maxBytes;
   final DateTime Function() _clock;
+
+  /// 未命中句的并发合成上限。1 表示旧版串行行为；默认 3 隐藏网络 RTT。
+  final int maxConcurrency;
+
+  /// 最近一次 prepare 的指标；不写盘、不影响行为。
+  final ListeningPrepareMetrics metrics = ListeningPrepareMetrics();
+
   Future<Directory>? _dirInFlight;
   bool _pruned = false;
   Future<void> _queue = Future<void>.value();
@@ -273,6 +327,7 @@ class ListeningAudioPipeline {
     void Function(int done, int total)? onProgress,
     List<ListeningExplanationSegment>? explanations,
   }) {
+    metrics.reset();
     return _serialized(
         () => _prepare(article, voice, rate, onProgress, explanations));
   }
@@ -364,7 +419,7 @@ class ListeningAudioPipeline {
         );
       }
       // 本次尝试失败：清掉该次生成的半成品，避免占空间。
-      await _deleteFilesForVoice(dir, article.id, key);
+      await _deleteFilesForVoice(dir, article.id, key, voice.fileExtension);
       if (index.articles[article.id]?.voice == key) {
         index.articles.remove(article.id);
       }
@@ -388,30 +443,55 @@ class ListeningAudioPipeline {
     required _CachedArticle? old,
     void Function(int done, int total)? onProgress,
   }) async {
-    final out = <ListeningSentenceAudio>[];
-    final entries = <_CachedSentence>[];
-    var cursor = 0;
+    final total = article.sentences.length;
+    final ext = voice.fileExtension;
+    final swTotal = Stopwatch()..start();
+    final fileNames = <String>[
+      for (final s in article.sentences)
+        _fileName(article.id, s.id, voiceKey, ext),
+    ];
+    final results = List<_SentenceResult?>.filled(total, null);
+    var active = 0;
+    var peak = 0;
     var synthesized = 0;
     var reused = 0;
-    final total = article.sentences.length;
+    var failed = false;
 
-    for (var i = 0; i < total; i++) {
+    metrics.sentences += total;
+
+    Future<int> fileLengthOf(File file) async {
+      try {
+        return await file.length();
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    Future<_SentenceResult?> buildOne(int i) async {
+      active++;
+      if (active > peak) peak = active;
       final s = article.sentences[i];
-      final fileName = _fileName(article.id, s.id, voiceKey);
+      final fileName = fileNames[i];
       final file = File(p.join(dir.path, fileName));
-      int? ms;
-
-      final cached = _findCached(old, s.id);
-      if (cached != null &&
-          cached.ms >= _kMinSentenceMs &&
-          cached.ms <= _kMaxSentenceMs &&
-          await file.exists()) {
-        ms = cached.ms;
-        reused++;
-      } else {
+      try {
+        final cached = _findCached(old, s.id);
+        if (cached != null &&
+            cached.ms >= _kMinSentenceMs &&
+            cached.ms <= _kMaxSentenceMs &&
+            await file.exists()) {
+          // 缓存命中也要做廉价结构校验：损坏/截断文件必须重合成，不能喂给播放器。
+          final headerSeconds = await readAudioHeaderDurationSeconds(file);
+          final headerMs = headerSeconds == null ? 0 : (headerSeconds * 1000).round();
+          if (headerMs >= _kMinSentenceMs && headerMs <= _kMaxSentenceMs) {
+            reused++;
+            metrics.cacheHits++;
+            return _SentenceResult(cached.ms, await fileLengthOf(file), file.path);
+          }
+        }
         try {
           if (await file.exists()) await file.delete();
         } catch (_) {}
+        final swTts = Stopwatch()..start();
         var ok = false;
         try {
           ok = await voice.synthesizeToFile(s.text, file.path,
@@ -419,39 +499,117 @@ class ListeningAudioPipeline {
         } catch (_) {
           ok = false;
         }
-        if (!ok) return null;
-        final seconds = await readWavDurationSeconds(file);
+        metrics.ttsMs += swTts.elapsedMilliseconds;
+        if (!ok) {
+          metrics.failures++;
+          failed = true;
+          return null;
+        }
+        final swLoad = Stopwatch()..start();
+        final seconds = await readAudioDurationSeconds(file);
+        metrics.loadMs += swLoad.elapsedMilliseconds;
         final measured = seconds == null ? 0 : (seconds * 1000).round();
         if (measured < _kMinSentenceMs || measured > _kMaxSentenceMs) {
           try {
             await file.delete();
           } catch (_) {}
+          metrics.failures++;
+          failed = true;
           return null;
         }
-        ms = measured;
         synthesized++;
+        metrics.synthesized++;
+        return _SentenceResult(measured, await fileLengthOf(file), file.path);
+      } catch (_) {
+        metrics.failures++;
+        failed = true;
+        return null;
+      } finally {
+        active--;
       }
+    }
 
-      int bytes = 0;
-      try {
-        bytes = await file.length();
-      } catch (_) {}
+    // 同一篇文章里重复文本只发一次合成：以「音色+倍率+文本」为去重键。
+    // 去重后仍需给第二个句位落一份自己的缓存文件，保证时间轴与索引一致。
+    final inFlight = <String, Future<_SentenceResult?>>{};
+    Future<_SentenceResult?> taskFor(int i) {
+      final contentKey =
+          '$voiceKey|${rate.toStringAsFixed(2)}|${article.sentences[i].text}';
+      final existing = inFlight[contentKey];
+      if (existing != null) {
+        metrics.duplicateRequests++;
+        return existing.then((r) async {
+          if (r == null) return null;
+          final dst = File(p.join(dir.path, fileNames[i]));
+          if (r.path != dst.path) {
+            try {
+              await File(r.path).copy(dst.path);
+            } catch (_) {
+              return null;
+            }
+          }
+          return _SentenceResult(r.ms, await fileLengthOf(dst), dst.path);
+        });
+      }
+      final f = buildOne(i);
+      inFlight[contentKey] = f;
+      return f;
+    }
+
+    // 首句优先：先拿到第一句，后续句并发合成；播放队列仍按原文顺序组装。
+    if (total > 0) {
+      results[0] = await taskFor(0);
+      if (results[0] == null) return null;
+      onProgress?.call(1, total);
+    }
+    var next = 1;
+    // 高清本地合成很快且失败需立即整篇改道，保持串行以避免无谓并发；
+    // 网络音源（系统 TTS / S4）才启用并发隐藏 RTT。
+    final desired = hd ? 1 : maxConcurrency;
+    final rawWorkers = desired < 1 ? 1 : desired;
+    final workerCount = total <= 1 ? 0 : (rawWorkers > total - 1 ? total - 1 : rawWorkers);
+    Future<void> worker() async {
+      while (!failed) {
+        final i = next++;
+        if (i >= total) return;
+        final r = await taskFor(i);
+        results[i] = r;
+        if (r == null) {
+          failed = true;
+          return;
+        }
+        onProgress?.call(i + 1, total);
+      }
+    }
+
+    if (workerCount > 0) {
+      await Future.wait<void>(List.generate(workerCount, (_) => worker()));
+    }
+    if (failed) return null;
+
+    final out = <ListeningSentenceAudio>[];
+    final entries = <_CachedSentence>[];
+    var cursor = 0;
+    for (var i = 0; i < total; i++) {
+      final s = article.sentences[i];
+      final r = results[i]!;
       out.add(ListeningSentenceAudio(
         id: s.id,
         text: s.text,
-        path: file.path,
+        path: File(p.join(dir.path, fileNames[i])).path,
         startMs: cursor,
-        endMs: cursor + ms,
+        endMs: cursor + r.ms,
       ));
       entries.add(_CachedSentence(
         id: s.id,
-        file: fileName,
-        bytes: bytes,
-        ms: ms,
+        file: fileNames[i],
+        bytes: r.bytes,
+        ms: r.ms,
       ));
-      cursor += ms;
-      onProgress?.call(i + 1, total);
+      cursor += r.ms;
     }
+    metrics.totalMs = swTotal.elapsedMilliseconds;
+    metrics.peakConcurrency = peak;
     return _BuiltArticle(out, entries, synthesized, reused);
   }
 
@@ -514,7 +672,7 @@ class ListeningAudioPipeline {
       final cacheId = _explanationId(
           article.level.key, voiceKey, sentence.id, text);
       final fileName = _explanationFileName(
-          article.id, sentence.id, article.level.key, voiceKey, text);
+          article.id, sentence.id, article.level.key, voiceKey, text, voice.fileExtension);
       final file = File(p.join(dir.path, fileName));
 
       final cached = _findCached(old, cacheId);
@@ -548,7 +706,7 @@ class ListeningAudioPipeline {
         ok = false;
       }
       if (!ok) return null;
-      final seconds = await readWavDurationSeconds(file);
+      final seconds = await readAudioDurationSeconds(file);
       final measured = seconds == null ? 0 : (seconds * 1000).round();
       if (measured < _kMinSentenceMs) {
         try {
@@ -747,9 +905,9 @@ class ListeningAudioPipeline {
   }
 
   Future<void> _deleteFilesForVoice(
-      Directory dir, String articleId, String voiceKey) async {
+      Directory dir, String articleId, String voiceKey, String ext) async {
     final prefix = '${_safe(articleId)}_';
-    final suffix = '_${_fnv1a(voiceKey)}.wav';
+    final suffix = '_${_fnv1a(voiceKey)}.$ext';
     try {
       await for (final e in dir.list()) {
         if (e is! File) continue;
@@ -787,7 +945,7 @@ class ListeningAudioPipeline {
     return index;
   }
 
-  /// 清理索引里没有登记的 .wav（上次崩溃/写到一半的残留）。
+  /// 清理索引里没有登记的音频（.wav / .mp3，上次崩溃/写到一半的残留）。
   Future<void> _pruneOrphans(Directory dir, _Index index) async {
     if (_pruned) return;
     _pruned = true;
@@ -799,7 +957,7 @@ class ListeningAudioPipeline {
       await for (final e in dir.list()) {
         if (e is! File) continue;
         final name = p.basename(e.path);
-        if (!name.endsWith('.wav')) continue;
+        if (!name.endsWith('.wav') && !name.endsWith('.mp3')) continue;
         if (!referenced.contains(name)) await _tryDelete(e);
       }
     } catch (_) {}
@@ -888,6 +1046,14 @@ class _CachedSentence {
   }
 }
 
+class _SentenceResult {
+  final int ms;
+  final int bytes;
+  final String path;
+
+  const _SentenceResult(this.ms, this.bytes, this.path);
+}
+
 class _BuiltArticle {
   final List<ListeningSentenceAudio> sentences;
   final List<_CachedSentence> entries;
@@ -945,8 +1111,9 @@ class _BuiltExplanations {
 String _keyFor(String base, double rate) =>
     '$base@${rate.toStringAsFixed(2)}';
 
-String _fileName(String articleId, String sentenceId, String voiceKey) =>
-    '${_safe(articleId)}_${_safe(sentenceId)}_${_fnv1a(voiceKey)}.wav';
+String _fileName(
+        String articleId, String sentenceId, String voiceKey, String ext) =>
+    '${_safe(articleId)}_${_safe(sentenceId)}_${_fnv1a(voiceKey)}.$ext';
 
 /// 讲解缓存键：mode(expl) + level + voice + 实际朗读文本。
 /// 音色在文件名后缀、内容在 id 里各留一份，便于整篇清理与命中复用。
@@ -955,9 +1122,9 @@ String _explanationId(
     'expl:${_safe(sentenceId)}:${_fnv1a('expl|$levelKey|$voiceKey|$text')}';
 
 String _explanationFileName(String articleId, String sentenceId,
-        String levelKey, String voiceKey, String text) =>
+        String levelKey, String voiceKey, String text, String ext) =>
     '${_safe(articleId)}_x${_safe(sentenceId)}_'
-    '${_fnv1a('expl|$levelKey|$text')}_${_fnv1a(voiceKey)}.wav';
+    '${_fnv1a('expl|$levelKey|$text')}_${_fnv1a(voiceKey)}.$ext';
 
 bool _isExplanationId(String id) => id.startsWith('expl:');
 

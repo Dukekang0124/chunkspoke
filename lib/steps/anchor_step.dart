@@ -39,8 +39,8 @@ class _AnchorStepState extends State<AnchorStep> {
   }
 
   Future<void> _play() async {
-    final ok = await _tts.speak(widget.chunk.text);
-    if (!ok && mounted) speakOrHint(context, _tts, widget.chunk.text);
+    final ok = await speakUnified(context, widget.chunk.text);
+    if (!ok && mounted) speakOrHint(context, widget.chunk.text);
   }
 
   @override

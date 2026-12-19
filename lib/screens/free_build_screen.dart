@@ -252,11 +252,11 @@ class _FreeBuildScreenState extends State<FreeBuildScreen>
 
   // —— 试听 / 长按浮层 ——
 
-  void _speak(String text) {
+  Future<void> _speak(String text) async {
     if (text.trim().isEmpty) return;
     // 录音中禁用 TTS，防止扬声器回授被麦克风自吞。
     if (_recording || _judging) return;
-    speakOrHint(context, Provider.of<TtsService>(context, listen: false), text);
+    await speakOrHint(context, text);
   }
 
   void _showChipSheet(MergedChunk m) {
@@ -378,7 +378,7 @@ class _FreeBuildScreenState extends State<FreeBuildScreen>
     // TTS 播放期间禁采集：先停朗读与试听，防止回授自吞。
     if (!mounted) return;
     try {
-      Provider.of<TtsService>(context, listen: false).stop();
+      stopUnified(context);
     } catch (_) {}
     await _rec.stopPlay();
     final path = await _rec.start();

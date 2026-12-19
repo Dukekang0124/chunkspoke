@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
 import '../services/learning_flow.dart';
-import '../services/loaders.dart';
+import '../services/voice/voice_descriptor.dart';
+import '../services/voice/unified_voice_service.dart';
+import '../services/voice_speed.dart';
 import '../ui/theme.dart';
 import '../ui/motion.dart';
 import '../ui/feedback.dart';
@@ -61,7 +63,15 @@ class _ListenPickStepState extends State<ListenPickStep> {
   /// 朗读不可用：改为「看文本自评」的明确兜底，不再反复弹修复框。
   bool _ttsMissing = false;
 
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
+  /// 统一语音入口（全局音色与语速唯一来源）；测试未装配时为 null → 文本兜底。
+  UnifiedVoiceService? get _voice {
+    try {
+      return Provider.of<UnifiedVoiceService>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
   double get _rate => _rates[_round.clamp(0, _rates.length - 1)];
 
   String get _speedLabel {
@@ -73,10 +83,10 @@ class _ListenPickStepState extends State<ListenPickStep> {
   @override
   void initState() {
     super.initState();
-    _scale = _tts.profile.speed.factor;
+    _scale = _voice?.globalRateFactor ?? 1.0;
     _rates = listenRates(reviewMode: widget.rounds <= 2, scale: _scale);
     _buildOptions();
-    _ttsMissing = !_tts.available;
+    _ttsMissing = !(_voice?.canSpeak ?? false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_ttsMissing) _play();
     });
@@ -95,30 +105,47 @@ class _ListenPickStepState extends State<ListenPickStep> {
     _options = [target, ...others.take(2)]..shuffle();
   }
 
-  /// 慢/常/快速走系统引擎；系统引擎不可用时退回默认语速（不阻断听辨）。
+  /// 慢/常/快速三档经统一语音入口下发（purpose=listeningPick + 显式倍率），
+  /// 不再直调旧 TTS；不可用时退回看文本自评（不阻断听辨）。
   Future<void> _play() async {
     if (_ttsMissing) return;
-    final ok = await _tts.speakAtRate(widget.chunk.text, _rate);
-    if (!ok && mounted) {
+    final voice = _voice;
+    if (voice == null) {
+      if (mounted) setState(() => _ttsMissing = true);
+      return;
+    }
+    // 三档是相对 0.22 基准的系统绝对语速 → 还原为统一倍率语义。
+    final factor = (_rate / VoiceSpeed.systemBase).clamp(0.5, 2.0);
+    final r = await voice.speak(
+      widget.chunk.text,
+      purpose: VoicePurpose.listeningPick,
+      rate: factor,
+    );
+    if (!r.ok && mounted) {
       // 一次失败即切到持久兜底卡：给出替代方案，避免每轮重复弹框。
       setState(() => _ttsMissing = true);
-      speakOrHint(context, _tts, widget.chunk.text);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(r.message ?? '当前音色无法播放'),
+        duration: const Duration(seconds: 3),
+      ));
     }
   }
 
   /// 用户手动复检朗读能力：恢复后回到正常听辨，否则保持文本兜底。
+  ///
+  /// 只通过统一入口判可播（不再绕过全局设置直读系统 TTS 引擎状态）。
   Future<void> _retryTts() async {
-    await _tts.recheck();
-    if (!mounted) return;
-    setState(() => _ttsMissing = !_tts.available);
-    if (_tts.available) {
-      _play();
-    } else {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
-        content: Text('仍然无法朗读，可先看文本完成听辨'),
-        duration: Duration(seconds: 2),
-      ));
+    final can = _voice?.canSpeak ?? false;
+    if (can) {
+      if (mounted) setState(() => _ttsMissing = false);
+      await _play();
+      return;
     }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+      content: Text('仍然无法朗读，可先看文本完成听辨'),
+      duration: Duration(seconds: 2),
+    ));
   }
 
   void _finishWithoutAudio() {

@@ -75,8 +75,7 @@ class _BuildStepState extends State<BuildStep>
     if (assemblyCorrect(_filled, _expected)) {
       setState(() => _built = true);
       chimeCorrect(context);
-      Provider.of<TtsService>(context, listen: false)
-          .speak(widget.sentence.text);
+      speakUnifiedNotice(context, widget.sentence.text);
       Future.delayed(const Duration(milliseconds: 700), () {
         if (mounted) widget.onDone();
       });
@@ -160,10 +159,7 @@ class _BuildStepState extends State<BuildStep>
                       style: TextStyle(color: kPrimary)),
                 ),
               TextButton(
-                onPressed: () => speakOrHint(
-                    context,
-                    Provider.of<TtsService>(context, listen: false),
-                    widget.sentence.text),
+                onPressed: () => speakOrHint(context, widget.sentence.text),
                 child: Text('🔊 听句子', style: TextStyle(color: kPrimary)),
               ),
             ],

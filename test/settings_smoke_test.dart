@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +10,11 @@ import 'package:chunkspoke_flutter/services/hd_voice.dart';
 import 'package:chunkspoke_flutter/services/hd_voice_types.dart';
 import 'package:chunkspoke_flutter/services/loaders.dart';
 import 'package:chunkspoke_flutter/services/theme_provider.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_backend.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_service.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_catalog.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_descriptor.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_settings.dart';
 import 'package:chunkspoke_flutter/services/vosk_model.dart';
 
 class _FakeHdDownloader implements HdVoiceDownloader {
@@ -57,6 +64,61 @@ class _FakeTtsAdapter implements TtsAdapter {
   Future<void> stop() async {}
 }
 
+/// S1-B 测试替身：GlobalVoiceCard 需要 VoiceSettings/VoiceCatalog/UnifiedVoiceService。
+/// 用 confirmed+active 目录 + 内存 KV + 假 backend，使设置页渲染期不触碰平台通道。
+class _NoopBackend implements UnifiedVoiceBackend {
+  @override
+  Future<UnifiedVoiceResult> speak(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> speakAndWait(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> synthesizeToFile(
+    String text,
+    String fullPath, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<void> stop() async {}
+}
+
+String _voiceCatalogRaw() => jsonEncode({
+      'schemaVersion': 1,
+      'defaultVoiceId': 'v1_default',
+      'voices': [
+        {
+          'id': 'v1_default',
+          'label': 'V1 女声（默认）',
+          'gender': 'female',
+          'status': 'active',
+          'license': {'status': 'confirmed'},
+          'bindings': {
+            'flutter_tts': {
+              'engine': 'flutter_tts',
+              'licenseStatus': 'confirmed',
+            }
+          },
+        }
+      ],
+    });
+
 /// P0 事故点回归：进度页/练习页点「设置」曾直接退桌面。
 /// 本用例在宿主渲染完整设置页，验证初始化（版本读取/引擎检测兜底）不再裸抛，
 /// 关键控件齐备。真机复现路径由真机走查确认。
@@ -86,6 +148,21 @@ void main() {
         setEnabled: (_) async {},
         downloader: _FakeHdDownloader(),
       );
+      // S1-B：设置页现渲染 GlobalVoiceCard，需注入三项统一语音依赖。
+      final voiceCatalog = parseVoiceCatalogString(_voiceCatalogRaw());
+      final voiceKv = <String, String>{};
+      final voiceSettings = VoiceSettings(
+        catalog: voiceCatalog,
+        readKv: (k) async => voiceKv[k],
+        writeKv: (k, v) async => voiceKv[k] = v,
+      );
+      await voiceSettings.init();
+      final unifiedVoice = UnifiedVoiceService(
+        settings: voiceSettings,
+        catalog: voiceCatalog,
+        offlinePackReady: () => true,
+        backend: _NoopBackend(),
+      );
       await tester.pumpWidget(
         MultiProvider(
           providers: [
@@ -99,6 +176,9 @@ void main() {
                   persistId: p.setAppThemeId,
                   persistMode: p.setAppThemeMode,
                 )),
+            Provider<VoiceCatalog>.value(value: voiceCatalog),
+            Provider<UnifiedVoiceService>.value(value: unifiedVoice),
+            ChangeNotifierProvider<VoiceSettings>.value(value: voiceSettings),
           ],
           child: const MaterialApp(home: SettingsScreen()),
         ),

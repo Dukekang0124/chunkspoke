@@ -68,7 +68,6 @@ class _SubstituteStepState extends State<SubstituteStep> {
   Timer? _playTimer;
   ValueListenable<EngineState>? _engineState;
 
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
   ProgressService get _p =>
       Provider.of<ProgressService>(context, listen: false);
 
@@ -130,8 +129,8 @@ class _SubstituteStepState extends State<SubstituteStep> {
 
   Future<void> _speakTarget() async {
     if (_listening || _thinking) return;
-    final ok = await _tts.speak(_plan.replacedSentence);
-    if (!ok && mounted) speakOrHint(context, _tts, _plan.replacedSentence);
+    final ok = await speakUnified(context, _plan.replacedSentence);
+    if (!ok && mounted) speakOrHint(context, _plan.replacedSentence);
   }
 
   List<String> get _phrases => <String>{
@@ -147,7 +146,7 @@ class _SubstituteStepState extends State<SubstituteStep> {
   Future<void> _start() async {
     if (_permBlocked || !_ready || _passed) return;
     // 防回声自吞：录音开始前先停掉 TTS / 本地回放。
-    await _tts.stop();
+    await stopUnified(context);
     await _rec.stopPlay();
     final path = await _rec.start();
     if (path == null) {

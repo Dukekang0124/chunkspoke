@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
 import '../models/content_pack.dart';
+import '../services/autonomous_learning.dart';
 import '../services/chunk_asset.dart';
 import '../services/crash_log.dart';
 import '../services/loaders.dart';
@@ -55,6 +56,10 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<_MapData>? _future;
+
+  /// 阶段4 G4：自主选择学习开关。为 true 时关卡卡只过商业授权墙，
+  /// 跳过「前一关掌握 80%」进度门；不改变任何解锁数据。
+  bool _autonomousMode = false;
 
   @override
   void initState() {
@@ -132,6 +137,43 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
   }
 
+  /// 阶段4 G4：自主选择学习开关。明确写出边界，避免用户以为可以绕过权益。
+  Widget _autonomousCard() {
+    return Container(
+      key: const Key('autonomous_mode_card'),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kBorder),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.explore, color: kPrimary, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('自主选择学习',
+                    style: TextStyle(
+                        color: kText, fontSize: 14, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                Text('可不经上一关解锁直接选内容；解锁码仍需满足，关卡进度不被改写',
+                    style: TextStyle(color: kTextMuted, fontSize: 11, height: 1.3)),
+              ],
+            ),
+          ),
+          Switch(
+            key: const Key('autonomous_mode_switch'),
+            value: _autonomousMode,
+            onChanged: (v) => setState(() => _autonomousMode = v),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final content = Provider.of<ContentPack>(context);
@@ -188,6 +230,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   allowed: lic?.allowsLevel,
                   onReturn: _reload),
               const SizedBox(height: 12),
+              _autonomousCard(),
+              const SizedBox(height: 12),
               _FreeBuildCard(
                 learnedCount: learnedChunks.length,
                 combo: combo,
@@ -214,6 +258,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       licenseLocked: licenseLockedAt(e.key),
                       lockedHint: null,
                       masteredCount: masteredIn(e.value),
+                      autonomous: _autonomousMode,
                       onReturn: _reload,
                     ),
                 const SizedBox(height: 14),
@@ -235,6 +280,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             licenseLocked: licenseLockedAt(e.key),
                             lockedHint: e.key > 0 ? lockedHintFor(e.key) : null,
                             masteredCount: masteredIn(e.value),
+                            autonomous: _autonomousMode,
                             onReturn: _reload,
                           )),
                   const SizedBox(height: 14),
@@ -604,6 +650,9 @@ class _SceneRow extends StatelessWidget {
   final bool licenseLocked;
   final String? lockedHint;
   final int masteredCount;
+
+  /// 阶段4 G4：自主模式只绕过进度门，授权墙仍由 licenseLocked 守。
+  final bool autonomous;
   final VoidCallback onReturn;
   const _SceneRow(
       {required this.level,
@@ -612,10 +661,16 @@ class _SceneRow extends StatelessWidget {
       this.licenseLocked = false,
       this.lockedHint,
       required this.masteredCount,
+      this.autonomous = false,
       required this.onReturn});
 
   Future<void> _open(BuildContext context) async {
-    if (!unlocked) {
+    final canEnter = canEnterScene(
+      progressUnlocked: unlocked,
+      licenseLocked: licenseLocked,
+      autonomous: autonomous,
+    );
+    if (!canEnter) {
       if (licenseLocked) {
         // 不打断学习、不弹窗拦截：只给一张说明 sheet。
         await showLicenseWallSheet(
@@ -635,7 +690,9 @@ class _SceneRow extends StatelessWidget {
     }
     Motion.of(context).success();
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => LevelScreen(level: level)),
+      MaterialPageRoute(
+        builder: (_) => LevelScreen(level: level, autonomous: autonomous),
+      ),
     );
     onReturn();
   }
@@ -645,9 +702,14 @@ class _SceneRow extends StatelessWidget {
     final total = level.chunks.length;
     final ratio = total > 0 ? masteredCount / total : 0.0;
     final done = masteredCount >= sceneUnlockTarget(level);
-    final status = done ? '🟢' : (unlocked ? '🟡' : '⚪');
+    final canEnter = canEnterScene(
+      progressUnlocked: unlocked,
+      licenseLocked: licenseLocked,
+      autonomous: autonomous,
+    );
+    final status = done ? '🟢' : (canEnter ? '🟡' : '⚪');
     return Opacity(
-      opacity: unlocked ? 1 : 0.5,
+      opacity: canEnter ? 1 : 0.5,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => _open(context),

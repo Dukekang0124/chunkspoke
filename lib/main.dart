@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'models/content_pack.dart';
 import 'models/listening_article.dart';
+import 'services/app_env.dart';
 import 'services/crash_log.dart';
 import 'services/hd_voice.dart';
 import 'services/legacy_gate.dart';
@@ -15,9 +18,13 @@ import 'services/notification_service.dart';
 import 'services/progress_guard.dart';
 import 'services/review_notify.dart';
 import 'services/theme_provider.dart';
+import 'services/voice/dev_voice_test.dart';
+import 'services/voice/edge_tts_client.dart';
+import 'services/voice/s4_voice_service.dart';
 import 'services/voice/unified_voice_backend.dart';
 import 'services/voice/unified_voice_service.dart';
 import 'services/voice/voice_catalog.dart';
+import 'services/voice/voice_pack_resources.dart';
 import 'services/voice/voice_settings.dart';
 import 'services/zipformer_asr.dart';
 import 'ui/theme.dart';
@@ -110,6 +117,9 @@ Future<void> bootstrap() async {
     // S1-A：统一语音配置与服务入口。注入失败不阻塞启动，退化为旧服务直连。
     // 目录文件为唯一 Voice ID 来源；G1/G3 未关闭时所有音色均 pending，
     // 门面只提供语义入口与显式 readiness，不会自动启用未授权音源。
+    // V1/V3 开发测试音色能力：prod 恒 false；dev 需 APP_ENV=dev + CS_DEV_VOICE=true。
+    // 与 CS_TEST_UNLOCK 相互独立，开放试听不等于解锁专业版/关卡。
+    final devVoiceTest = AppEnvConfig.devVoiceTestEnabled;
     final voiceCatalog = await VoiceCatalog.load();
     final voiceSettings = VoiceSettings(
       catalog: voiceCatalog,
@@ -117,26 +127,96 @@ Future<void> bootstrap() async {
       writeKv: (k, v) => progress.database.setKv(k, v),
       readAllKv: () => progress.database.getAllKv(),
       onEvent: (e, p) => progress.logEvent(e, p),
+      devVoiceTestEnabled: devVoiceTest,
+      devVoiceTestIds: devVoiceTest ? devVoiceTestIds() : const <String>{},
     );
     try {
       await voiceSettings.init();
     } catch (e, st) {
       CrashLog.write('VoiceSettings.init: $e', st);
     }
-    final voiceBackend = LegacyVoiceBackend(tts: tts, hdVoice: hdVoice);
+    // 正式音源接入（2026-12-18）：目录默认语义位 V1/V3 仍是 dev 指定音源（pending）
+    // 的占位，正式环境不能停在 pending 上 —— 目录里已有「授权已确认」的离线正式音色
+    // （piper_vits 绑定，Piper en_US-kristin-medium，公有领域）时，把生效音色落到它并
+    // 持久化；目录里没有可用正式音色时什么都不做，保持 fail-closed。
+    try {
+      await voiceSettings.ensureUsableActiveVoice();
+    } catch (e, st) {
+      CrashLog.write('VoiceSettings.ensureUsableActiveVoice: $e', st);
+    }
+    final legacyVoiceBackend = LegacyVoiceBackend(tts: tts, hdVoice: hdVoice);
+    // V1/V3 指定音源（S4_V1 / S4_V3）：真实音源是 Edge TTS / Azure Neural 云端音色
+    // （en-US-AvaMultilingualNeural / en-US-AndrewMultilingualNeural），
+    // 本机没有离线模型，只能走在线合成通道（需要网络，非离线）。
+    // 只在 dev + CS_DEV_VOICE 装配；prod 恒为 null，统一入口也照旧 fail-closed。
+    S4VoiceService? s4Voice;
+    if (devVoiceTest) {
+      try {
+        final tmp = await getTemporaryDirectory();
+        s4Voice = S4VoiceService(
+          transport: EdgeTtsClient(),
+          cacheDir: p.join(tmp.path, 's4_edge_dev'),
+          // 脱敏阶段化诊断（不含朗读文本）：合成/加载/中断/取代全程可追溯，
+          // 供荣耀真机复核；dev-only，prod 不装配 S4 服务。
+          onDiagnostic: (event, params) {
+            unawaited(progress.logEvent(event, Map<String, dynamic>.from(params)));
+          },
+        );
+      } catch (e, st) {
+        CrashLog.write('S4VoiceService.init: $e', st);
+      }
+    }
+    final voiceBackend = s4Voice == null
+        ? legacyVoiceBackend
+        : S4DevVoiceBackend(
+            legacy: legacyVoiceBackend,
+            s4: s4Voice,
+            enabled: () => devVoiceTest,
+          );
     final voiceRatePolicy = VoiceRatePolicy(
       globalFactor: () => progress.ttsSpeed.factor,
       scenarioFactor: (levelKey) =>
           levelKey == null ? null : progress.listening.speedOverrideFor(levelKey),
     );
+    // 正式离线音源（Piper kristin）资源判据：绑定 modelId 对应的发音包必须
+    // 「已下载校验通过 + 当前生效」才算 ready；未下载如实 false（不造假、不落回系统 TTS）。
     final unifiedVoice = UnifiedVoiceService(
       settings: voiceSettings,
       catalog: voiceCatalog,
-      offlinePackReady: () => false,
+      // 正式离线音源按绑定 modelId 的发音包真实状态判定，绝不写 () => true 造假。
+      // dev 指定音源 S4 无本地下载包，资源判据 = S4 在线通道是否已装配（非离线）；
+      // 网络/服务失败由 backend 返回明确错误，既不伪装 ready 也不静默换声。
+      offlinePackReady: () {
+        final v = voiceSettings.activeVoice;
+        if (v?.bindingFor.piperVits?.isConfirmed == true) {
+          return hdPackActiveForVoice(hdVoice, v);
+        }
+        if (!devVoiceTest) return false;
+        return s4Voice != null &&
+            devS4VoiceFor(voiceSettings.activeVoiceId) != null;
+      },
+      resourceFailed: () {
+        final v = voiceSettings.activeVoice;
+        if (v?.bindingFor.piperVits?.isConfirmed == true) {
+          // 发音包损坏/校验失败由 ModelManager.isReady 判定（ready=false），
+          // 这里不重复猜测；下载失败原因经全局音色卡单独展示。
+          return false;
+        }
+        if (!devVoiceTest) return false;
+        return s4Voice == null &&
+            devS4VoiceFor(voiceSettings.activeVoiceId) != null;
+      },
       onEvent: (e, p) => progress.logEvent(e, p),
       backend: voiceBackend,
       ratePolicy: voiceRatePolicy,
     );
+    // 冷启动对齐：该语义位的发音包已下载、但当前生效的是别的包（旧版 hdVoiceId）
+    // 时切到绑定包，避免「目录选 A 音色、实际播的是旧 B 发音包」。
+    try {
+      await syncHdPackForVoice(hdVoice, voiceSettings.activeVoice);
+    } catch (e, st) {
+      CrashLog.write('syncHdPackForVoice: $e', st);
+    }
     // 音色分布（指令 H）：每次启动记一条当前实际生效的发声配置快照。
     try {
       final v = tts.selectedVoice;
@@ -201,6 +281,7 @@ Future<void> bootstrap() async {
           Provider<TtsService>.value(value: tts),
           Provider<VoiceCatalog>.value(value: voiceCatalog),
           Provider<UnifiedVoiceService>.value(value: unifiedVoice),
+          Provider<S4VoiceService?>.value(value: s4Voice),
           ChangeNotifierProvider<VoiceSettings>.value(value: voiceSettings),
           ChangeNotifierProvider<HdVoiceService>.value(value: hdVoice),
           ChangeNotifierProvider<MotionService>(

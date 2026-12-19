@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/listening_article.dart';
+import '../services/cefr_mapping.dart';
 import '../services/chunk_asset.dart';
 import '../services/clip_linkage.dart';
+import '../services/content_filter.dart';
 import '../services/listening_audio.dart';
 import '../services/listening_home.dart';
 import '../services/listening_palette.dart';
@@ -38,8 +40,10 @@ class _ListeningHomeScreenState extends State<ListeningHomeScreen> {
   bool _byScene = false;
   bool _byLevel = false;
 
-  /// 级别筛选（指令 S §一.4）：null = 全部；自选，不构成门槛。
-  ListeningLevel? _levelFilter;
+  /// 阶段4 G3：四级展示档筛选（G1 单源），null = 全部；自选，不构成门槛。
+  /// B2+ 通过 G1 同时命中 B2 与 C1；首次加载预选用户自报水平（G2），之后不再覆盖。
+  ProductLevel? _levelFilter;
+  bool _levelFilterInitialized = false;
 
   /// 今日/本周浸泡秒数（§二.6 顶部单数字卡）。
   int _todaySeconds = 0;
@@ -103,6 +107,11 @@ class _ListeningHomeScreenState extends State<ListeningHomeScreen> {
     );
     setState(() {
       _data = data;
+      if (!_levelFilterInitialized) {
+        // G2：用户水平只做预选；用户一旦手动改过，刷新不再回写。
+        _levelFilter = progress.userCefr;
+        _levelFilterInitialized = true;
+      }
       _todaySeconds = store.todaySeconds;
       _weekSeconds = store.secondsSince(weekStart);
       _userPkgs = userPkgs;
@@ -288,11 +297,13 @@ class _ListeningHomeScreenState extends State<ListeningHomeScreen> {
     );
   }
 
-  /// 级别筛选后的篇目列表。
-  List<ListeningArticle> _visible(List<ListeningArticle> src) =>
-      _levelFilter == null
-          ? src
-          : src.where((a) => a.level == _levelFilter).toList();
+  /// 四级筛选后的篇目列表。等级只走 G1 映射，B2+ 同时命中 B2/C1。
+  List<ListeningArticle> _visible(List<ListeningArticle> src) {
+    final level = _levelFilter;
+    return level == null
+        ? src
+        : src.where((a) => matchesProductLevel(a.levelRaw, level)).toList();
+  }
 
   List<ListeningLevelGroup> _visibleLevels(ListeningHomeData data) => [
         for (final g in data.levels)
@@ -494,24 +505,34 @@ class _ListeningHomeScreenState extends State<ListeningHomeScreen> {
     if (mounted) await _load();
   }
 
-  /// 级别筛选 chips（§一.4）：只列出库里真实存在的档位，避免空 chip。
+  /// 阶段4 G3：四级筛选 chips。四级固定（不造第五档），数量来自真实文章；
+  /// 某档 0 篇就如实显示 0，不借低档内容充数。
   Widget _levelChips(ListeningHomeData data) {
+    final seen = <String>{};
+    final entries = <ContentEntry>[
+      for (final g in data.levels)
+        for (final a in g.articles)
+          if (seen.add(a.id))
+            ContentEntry(id: a.id, kind: ContentKind.article, rawLevel: a.levelRaw),
+    ];
+    final counts = buildContentCounts(entries, const ContentFilter());
     return Wrap(
       key: const Key('listening_level_chips'),
       spacing: 8,
       children: [
         _levelChip('全部', null),
-        for (final l in data.levelsPresent) _levelChip(l.key, l),
+        for (final lv in productLevels)
+          _levelChip('${productLabel(lv)} ${counts.countFor(lv)}', lv),
       ],
     );
   }
 
-  Widget _levelChip(String label, ListeningLevel? level) {
+  Widget _levelChip(String label, ProductLevel? level) {
     final on = _levelFilter == level;
     return PressableScale(
         scale: 0.94,
         child: ChoiceChip(
-          key: Key('listening_level_chip_${level?.key ?? 'all'}'),
+          key: Key('listening_cefr_chip_${level?.name ?? 'all'}'),
           label: Text(label,
               style: TextStyle(fontSize: 12, color: on ? kOnPrimary : kText)),
           selected: on,
@@ -552,7 +573,8 @@ class _ListeningHomeScreenState extends State<ListeningHomeScreen> {
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => setState(() => _levelFilter = g.level),
+        onTap: () => setState(() =>
+            _levelFilter = productLevelFor(g.level.key)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(

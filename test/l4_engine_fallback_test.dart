@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +11,84 @@ import 'package:chunkspoke_flutter/services/database.dart';
 import 'package:chunkspoke_flutter/services/loaders.dart';
 import 'package:chunkspoke_flutter/services/speech.dart';
 import 'package:chunkspoke_flutter/services/vosk_engine.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_backend.dart';
+import 'package:chunkspoke_flutter/services/voice/unified_voice_service.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_catalog.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_descriptor.dart';
+import 'package:chunkspoke_flutter/services/voice/voice_settings.dart';
 import 'package:chunkspoke_flutter/steps/l4_step.dart';
+
+/// S1-B 测试替身：L4Step 内发声已走 UnifiedVoiceService（经 speakOrHint），
+/// 用 ok backend 让语音调用静默成功，不触发修复对话框，保持本测试原断言不变。
+class _OkBackend implements UnifiedVoiceBackend {
+  @override
+  Future<UnifiedVoiceResult> speak(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> speakAndWait(
+    String text, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<UnifiedVoiceResult> synthesizeToFile(
+    String text,
+    String fullPath, {
+    required VoiceBinding? binding,
+    required String semanticVoiceKey,
+    double? rateFactor,
+  }) async =>
+      UnifiedVoiceResult(ok: true, semanticVoiceKey: semanticVoiceKey);
+
+  @override
+  Future<void> stop() async {}
+}
+
+String _voiceCatalogRaw() => jsonEncode({
+      'schemaVersion': 1,
+      'defaultVoiceId': 'v1_default',
+      'voices': [
+        {
+          'id': 'v1_default',
+          'label': 'V1 女声（默认）',
+          'gender': 'female',
+          'status': 'active',
+          'license': {'status': 'confirmed'},
+          'bindings': {
+            'flutter_tts': {
+              'engine': 'flutter_tts',
+              'licenseStatus': 'confirmed',
+            }
+          },
+        }
+      ],
+    });
+
+Future<UnifiedVoiceService> _unifiedVoice() async {
+  final catalog = parseVoiceCatalogString(_voiceCatalogRaw());
+  final kv = <String, String>{};
+  final settings = VoiceSettings(
+    catalog: catalog,
+    readKv: (k) async => kv[k],
+    writeKv: (k, v) async => kv[k] = v,
+  );
+  await settings.init();
+  return UnifiedVoiceService(
+    settings: settings,
+    catalog: catalog,
+    offlinePackReady: () => true,
+    backend: _OkBackend(),
+  );
+}
 
 class _FakeTts implements TtsAdapter {
   @override
@@ -105,10 +184,12 @@ void main() {
     var passed = false;
     await tester.binding.setSurfaceSize(const Size(900, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    final uvs = await _unifiedVoice();
 
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<TtsService>.value(value: TtsService(adapter: _FakeTts())),
+        Provider<UnifiedVoiceService>.value(value: uvs),
         Provider<ProgressService>.value(value: progress),
       ],
       child: MaterialApp(

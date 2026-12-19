@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import '../models/content_pack.dart';
-import '../services/loaders.dart';
 import '../ui/theme.dart';
 import '../ui/motion.dart';
 import '../ui/widgets.dart';
@@ -23,8 +21,6 @@ class _LearnStepState extends State<LearnStep> {
   bool _cnDissolved = false;
   Timer? _dissolveTimer;
 
-  TtsService get _tts => Provider.of<TtsService>(context, listen: false);
-
   @override
   void initState() {
     super.initState();
@@ -37,7 +33,7 @@ class _LearnStepState extends State<LearnStep> {
     super.dispose();
   }
 
-  void _play() => _tts.speak(widget.level.chunks[_i].text);
+  void _play() => speakUnifiedNotice(context, widget.level.chunks[_i].text);
 
   void _beginDissolve() {
     _dissolveTimer?.cancel();
@@ -110,8 +106,8 @@ class _LearnStepState extends State<LearnStep> {
                         style: TextStyle(color: kTextFaint, fontSize: 12)),
                   const SizedBox(height: 12),
                   TextButton(
-                    onPressed: () => speakOrHint(
-                        context, _tts, widget.level.chunks[_i].text),
+                    onPressed: () =>
+                        speakOrHint(context, widget.level.chunks[_i].text),
                     child: Text('重听', style: TextStyle(color: kTextSecondary)),
                   ),
                 ],
